@@ -3,9 +3,11 @@ package importdryrun
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"path/filepath"
+	"strings"
 )
 
 const stagingSchema = `
@@ -27,6 +29,35 @@ CREATE TABLE lines (
 ) STRICT;
 CREATE INDEX lines_by_invoice ON lines(batch, number);
 `
+
+// auditHistory counts country/ZIP candidates without inferring a country from ZIP
+// or claiming that a ZIP has a matching centroid in the eventual production map.
+func auditHistory(ctx context.Context, db *sql.DB) (*History, error) {
+	var h History
+	err := db.QueryRowContext(ctx, `
+		WITH locations AS (
+			SELECT header ->> 21 AS country,
+			       upper(header ->> 19) AS state,
+			       header ->> 20 AS zip
+			FROM invoices WHERE batch = ?1
+		), candidates AS (
+			SELECT country, state GLOB '[A-Z][A-Z]' AND
+			      (zip GLOB '[0-9][0-9][0-9][0-9][0-9]' OR
+			       zip GLOB '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]' OR
+			       zip GLOB '[0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9]') AS valid_zip
+			FROM locations
+		)
+		SELECT (SELECT COUNT(*) FROM (
+		            SELECT header ->> 4 FROM invoices WHERE batch = ?1 GROUP BY header ->> 4
+		            HAVING COUNT(DISTINCT header ->> 0) > 1
+		       )),
+		       COUNT(*) FILTER (WHERE country = 'US' AND valid_zip),
+		       COUNT(*) FILTER (WHERE country = 'US' AND NOT valid_zip),
+		       COUNT(*) FILTER (WHERE country NOT IN ('', 'US'))
+		FROM candidates
+	`, incomingBatch).Scan(&h.CustomersAcrossDivisions, &h.USZipCandidates, &h.USWithoutUsableZIP, &h.NonUSShipTo)
+	return &h, err
+}
 
 // stage writes normalized invoices and lines to scratch storage and calculates
 // each total after the entire batch has been read, including cross-file lines.
@@ -68,7 +99,16 @@ func stage(ctx context.Context, db *sql.DB, scratch string, paths []string, o Op
 					return err
 				}
 				if matched == 0 {
-					report.addIssue(sheet, row, "invoice fields disagree with an earlier line (including sales source)")
+					var header string
+					if err := tx.QueryRowContext(ctx, `SELECT header FROM invoices WHERE batch = ? AND number = ?`,
+						batch, item.number).Scan(&header); err != nil {
+						return err
+					}
+					differences, err := differingFields(header, item.header)
+					if err != nil {
+						return err
+					}
+					report.addIssue(sheet, row, "invoice fields disagree: "+differences)
 					return nil
 				}
 				_, err = line.ExecContext(ctx, batch, item.number, item.line, item.extension)
@@ -91,6 +131,25 @@ func stage(ctx context.Context, db *sql.DB, scratch string, paths []string, o Op
 		return fmt.Errorf("calculate invoice totals: %w", err)
 	}
 	return tx.Commit()
+}
+
+// differingFields lists canonical labels whose staged invoice values differ.
+// Diagnostics name the columns without disclosing either value.
+func differingFields(first, next string) (string, error) {
+	var a, b [itemCode]string
+	if err := json.Unmarshal([]byte(first), &a); err != nil {
+		return "", err
+	}
+	if err := json.Unmarshal([]byte(next), &b); err != nil {
+		return "", err
+	}
+	var names []string
+	for i := range a {
+		if a[i] != b[i] {
+			names = append(names, fields[i])
+		}
+	}
+	return strings.Join(names, ", "), nil
 }
 
 // compare reads both staged batches, comparing full normalized headers and the

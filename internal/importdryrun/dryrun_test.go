@@ -59,7 +59,7 @@ func workbook(t *testing.T, filename string, sheets ...[][]any) string {
 // testOptions returns reviewed fixture scales and an isolated scratch directory.
 func testOptions(t *testing.T) Options {
 	t.Helper()
-	return Options{TempDir: t.TempDir(), QuantityScale: 3, PriceScale: 3, AmountScale: 2}
+	return Options{TempDir: t.TempDir(), QuantityScale: QuantityScale, PriceScale: PriceScale, AmountScale: AmountScale}
 }
 
 // TestRunGroupsAndClassifies verifies cross-file and cross-sheet invoices, signed
@@ -67,6 +67,7 @@ func testOptions(t *testing.T) Options {
 func TestRunGroupsAndClassifies(t *testing.T) {
 	first := fixtureLine("0001", "0005", "-2.50")
 	second := fixtureLine("0001", "0006", "1.5")
+	first[41], second[41] = "021091234", "021091234"
 	zero := fixtureLine("1", "0006", "0")
 	zero[3], zero[43] = "", ""
 	a := workbook(t, "first.xlsx", [][]any{first}, [][]any{zero})
@@ -78,6 +79,9 @@ func TestRunGroupsAndClassifies(t *testing.T) {
 	}
 	if len(report.Sheets) != 3 || report.Sheets[0].ValueColumns["QuantityShipped"] != 50 {
 		t.Fatalf("unexpected worksheet mappings: %+v", report.Sheets)
+	}
+	if report.History == nil || report.History.USZipCandidates != 1 {
+		t.Fatalf("history = %+v; want one undashed US ZIP+4 candidate", report.History)
 	}
 }
 
@@ -160,7 +164,7 @@ func TestRunRejectsInvalidRows(t *testing.T) {
 		value  string
 		want   string
 	}{
-		{"mixed sales sources", 3, "", "invoice fields disagree"},
+		{"mixed sales sources", 3, "", "invoice fields disagree: UDF_SALE_SOURCE"},
 		{"changed layout", 0, "ChangedLabel", "label differs"},
 		{"bad date", 7, "hidden-test-value", "InvoiceDate"},
 		{"bad decimal", 53, "hidden-test-value", "ExtensionAmt"},

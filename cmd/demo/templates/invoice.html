@@ -23,13 +23,13 @@
       {{range .Lines}}
       <tr>
         <td>{{.ItemCode}}</td><td>{{.ItemCodeDesc}}</td>
-        <td class="number">{{quantity .QuantityShipped}}</td><td class="number">{{money .UnitPrice}}</td>
+        <td class="number">{{quantity .QuantityShipped}}</td><td class="number">{{unitPrice .UnitPrice}}</td>
         <td class="number">{{money .ExtensionAmount}}</td>
       </tr>
       {{end}}
     </tbody>
     <tfoot>
-      <tr><th scope="row" colspan="4" class="number">Full invoice total</th><td class="number">{{money .Total}}</td></tr>
+      <tr><th scope="row" colspan="4" class="number">Full invoice total</th><td class="number">{{money .Invoice.InvoiceTotal}}</td></tr>
     </tfoot>
   </table>
 </div>

@@ -22,16 +22,20 @@ INSERT INTO orders (order_id, invoice_no, invoice_date, customer_no, bill_to_nam
     (7, '000107', '2026-06-01', '00071', 'Foxglove Gifts', '024', 5, 'Foxglove Stockroom', 'purchase'),
     (8, '000108', '2026-06-02', '00071', 'Foxglove Gifts', '024', 6, 'Foxglove Outlet', 'purchase');
 
--- Columns mirror ItemCode, ItemCodeDesc and ExtensionAmt. The first line has
--- a discount, so its $30 extension deliberately differs from quantity × price.
+-- Quantity uses thousandths, prices use USD millionths, and extensions use cents.
+-- The first line's discount means its $30 extension differs from quantity × price.
 INSERT INTO order_lines (order_id, item_code, item_code_desc, quantity_shipped, unit_price, extension_amount) VALUES
-    (1, 'PAD-01', 'Pocket notepad', 2000, 2000, 3000),
-    (1, 'BOX-02', 'Counter display box', 1000, 7000, 7000),
-    (2, 'INK-03', 'Indigo ink refill', 1500, 1200, 1800),
-    (3, 'PAD-01', 'Pocket notepad', 3000, 2000, 6000),
-    (3, 'TAG-04', 'Kraft gift tag', 10000, 150, 1500),
-    (4, 'PAD-01', 'Pocket notepad', 4000, 2000, 8000),
-    (5, 'PAD-01', 'Pocket notepad', -1000, 2000, -2000),
-    (6, 'RUL-05', 'Desk ruler', 5000, 900, 4500),
-    (7, 'CARD-06', 'Blank greeting card', 5000, 500, 2500),
-    (8, 'CARD-06', 'Blank greeting card', 3000, 400, 1200);
+    (1, 'PAD-01', 'Pocket notepad', 2000, 20000000, 3000),
+    (1, 'BOX-02', 'Counter display box', 1000, 70000000, 7000),
+    (2, 'INK-03', 'Indigo ink refill', 1500, 12000000, 1800),
+    (3, 'PAD-01', 'Pocket notepad', 3000, 20000000, 6000),
+    (3, 'TAG-04', 'Kraft gift tag', 10000, 1500000, 1500),
+    (4, 'PAD-01', 'Pocket notepad', 4000, 20000000, 8000),
+    (5, 'PAD-01', 'Pocket notepad', -1000, 20000000, -2000),
+    (6, 'RUL-05', 'Desk ruler', 5000, 9000000, 4500),
+    (7, 'CARD-06', 'Blank greeting card', 5000, 5000000, 2500),
+    (8, 'CARD-06', 'Blank greeting card', 3000, 4000000, 1200);
+
+UPDATE orders SET invoice_total = (
+    SELECT SUM(extension_amount) FROM order_lines WHERE order_lines.order_id = orders.order_id
+);

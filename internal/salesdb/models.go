@@ -8,6 +8,18 @@ import (
 	"database/sql"
 )
 
+type ImportBatch struct {
+	BatchID             int64
+	Operator            string
+	StartedAt           string
+	CompletedAt         string
+	Sources             string
+	Status              string
+	NewInvoices         int64
+	UnchangedInvoices   int64
+	ConflictingInvoices int64
+}
+
 type Order struct {
 	OrderID         int64
 	InvoiceNo       string
@@ -18,6 +30,16 @@ type Order struct {
 	ShipToAddressID int64
 	ShipToName      string
 	DocumentType    sql.NullString
+	DivisionNo      string
+	SalesSource     string
+	BillToAddress1  string
+	BillToAddress2  string
+	BillToAddress3  string
+	BillToCity      string
+	BillToState     string
+	BillToZip       string
+	BillToCountry   string
+	InvoiceTotal    int64
 }
 
 type OrderLine struct {
@@ -39,6 +61,7 @@ type ShipToAddress struct {
 	AddressID int64
 	Address1  string
 	Address2  string
+	Address3  string
 	City      string
 	State     string
 	Zip       string

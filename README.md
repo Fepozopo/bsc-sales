@@ -51,7 +51,7 @@ go install github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1
 sqlc generate
 ```
 
-The demo stores quantities in thousandths of a unit and prices and extensions in USD cents. These scales are provisional until the real exports are audited. Sales use the signed extension amount (`ExtensionAmt`), including credits; the app doesn't recompute it from quantity and unit price.
+SQLite stores quantities in thousandths of a unit, unit prices in millionths of a dollar, and extensions and invoice totals in USD cents. Sales use the signed extension amount (`ExtensionAmt`), including credits; the app doesn't recompute it from quantity and unit price.
 
 ## Dry-run an ERP export
 
@@ -61,6 +61,21 @@ Pass the original data-only `.xlsx` workbooks together as one batch. The command
 go run ./cmd/import-dry-run data_exports/InvoiceDeail_CUSTOM-2020.xlsx
 ```
 
+For the current set of annual exports, run them as one batch with `go run ./cmd/import-dry-run data_exports/InvoiceDeail_CUSTOM-*.xlsx`. The files currently need ERP reconciliation before the full batch can pass; see `PLAN.md`.
+
 For an overlap check, pass one or more `-baseline existing.xlsx` options before the incoming paths. The baseline is a separate set of workbooks representing already-known invoices; without it, all valid invoices count as new. For a reviewed incoming mapping override, use `-map ItemCode=46` (one-based value column) before the paths. The report shows the effective mapping per sheet. Invalid input or a conflicting invoice blocks the batch; the compiled command exits 1 for a blocked batch and 2 for an operational error.
 
-Defaults are three decimal places for quantity and unit price and two for `ExtensionAmt`. Change them with `-quantity-scale`, `-price-scale`, or `-amount-scale` if the export calls for it; the tool rejects values it cannot represent exactly. A negative invoice total is a credit, and a zero total is a purchase. Blank sales sources are accepted and counted separately; all lines of each invoice must agree on the sales source. If the system temp volume is small, use `-temp-dir` with a private directory on a volume with room for unpacked worksheet XML and SQLite staging.
+Defaults are three decimal places for quantity, six for unit price, and two for `ExtensionAmt`. Change them for a standalone workbook audit with `-quantity-scale`, `-price-scale`, or `-amount-scale`; the tool rejects values it cannot represent exactly. A negative invoice total is a credit, and a zero total is a purchase. Blank sales sources are accepted and counted separately; all lines of each invoice must agree on the sales source. If the system temp volume is small, use `-temp-dir` with a private directory on a volume with room for unpacked worksheet XML and SQLite staging.
+
+## Commit to a private test database
+
+Create a new test database outside the served app and repository, with the same Goose migrations used by the demo:
+
+```sh
+work="$(mktemp -d)"
+(umask 077; touch "$work/history.sqlite")
+goose -dir db/migrations -env=none sqlite3 "$work/history.sqlite" up
+go run ./cmd/import-dry-run -database "$work/history.sqlite" -commit data_exports/InvoiceDeail_CUSTOM-2020.xlsx
+```
+
+The command prints the preview and waits for the exact word `commit`. It reuses the validated staging data, acquires SQLite's write lock, and checks for conflicts again. It skips unchanged invoices and commits new invoices, signed totals, lines, and the audit entry together. Use `-database` without `-commit` to compare read-only. A database target uses the schema's fixed 3/6/2 scales and cannot be combined with `-baseline`. Keep the test database private and separate from the synthetic demo.

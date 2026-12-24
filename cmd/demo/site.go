@@ -22,6 +22,7 @@ var assets embed.FS
 
 var templates = template.Must(template.New("").Funcs(template.FuncMap{
 	"money":      money,
+	"unitPrice":  unitPrice,
 	"pathEscape": url.PathEscape,
 	"quantity":   quantity,
 }).ParseFS(assets, "templates/*.html"))
@@ -45,7 +46,6 @@ type invoicePage struct {
 	Title   string
 	Invoice salesdb.GetInvoiceRow
 	Lines   []salesdb.ListInvoiceLinesRow
-	Total   int64
 }
 
 // dateRange holds optional, inclusive invoice dates in YYYY-MM-DD format.
@@ -203,12 +203,8 @@ func (s site) invoice(w http.ResponseWriter, r *http.Request) {
 		serverError(w, err)
 		return
 	}
-	var total int64
-	for _, line := range lines {
-		total += line.ExtensionAmount
-	}
 	render(w, "invoice.html", invoicePage{
-		Title: "Invoice " + invoice.InvoiceNo, Invoice: invoice, Lines: lines, Total: total,
+		Title: "Invoice " + invoice.InvoiceNo, Invoice: invoice, Lines: lines,
 	})
 }
 
@@ -297,6 +293,19 @@ func money(cents int64) string {
 		return fmt.Sprintf("-$%d.%02d", -(cents / 100), -(cents % 100))
 	}
 	return fmt.Sprintf("$%d.%02d", cents/100, cents%100)
+}
+
+// unitPrice displays USD millionths without losing precision or padding prices past cents.
+func unitPrice(millionths int64) string {
+	const perCent = 10000
+	const perDollar = 100 * perCent
+	if millionths%perCent == 0 {
+		return money(millionths / perCent)
+	}
+	if millionths < 0 {
+		return strings.TrimRight(fmt.Sprintf("-$%d.%06d", -(millionths/perDollar), -(millionths%perDollar)), "0")
+	}
+	return strings.TrimRight(fmt.Sprintf("$%d.%06d", millionths/perDollar, millionths%perDollar), "0")
 }
 
 // quantity formats signed demo thousandths without trailing zeros.

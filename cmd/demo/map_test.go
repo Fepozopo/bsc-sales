@@ -53,12 +53,15 @@ func TestMapLocation(t *testing.T) {
 		country, state, postal, want string
 	}{
 		{"US", "OR", "97201-1200", "97201"},
+		{"US", "VT", "054011234", "05401"},
 		{"US", "VT", "05401", "05401"},
 		{"", "OR", "97201", ""},
 		{"CA", "OR", "97201", ""},
 		{"US", "WA", "97201", ""},
 		{"US", "OR", "00000", ""},
 		{"US", "OR", "97201-12A0", ""},
+		{"US", "OR", "9720112A0", ""},
+		{"", "OR", "972011234", ""},
 	} {
 		location, ok := demoGeography.location(tc.country, tc.state, tc.postal)
 		if ok != (tc.want != "") || location.ZIP != tc.want {

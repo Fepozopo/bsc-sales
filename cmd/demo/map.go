@@ -183,12 +183,16 @@ func (page *salesMapPage) populate(invoices []salesdb.ListInvoicesRow) {
 }
 
 // location returns the plotted point for a known U.S. state and five-digit
-// ZIP, normalizing ZIP+4 without using the ZIP itself to infer country.
+// ZIP, accepting both forms of ZIP+4 without using the ZIP to infer country.
 func (geography mapGeography) location(country, state, postal string) (mapZIP, bool) {
 	if !strings.EqualFold(strings.TrimSpace(country), "US") {
 		return mapZIP{}, false
 	}
-	zip, suffix, extended := strings.Cut(strings.TrimSpace(postal), "-")
+	postal = strings.TrimSpace(postal)
+	zip, suffix, extended := strings.Cut(postal, "-")
+	if !extended && len(postal) == 9 {
+		zip, suffix, extended = postal[:5], postal[5:], true
+	}
 	if len(zip) != 5 || (extended && len(suffix) != 4) ||
 		strings.IndexFunc(zip+suffix, func(c rune) bool { return c < '0' || c > '9' }) >= 0 {
 		return mapZIP{}, false

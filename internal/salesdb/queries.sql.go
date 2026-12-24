@@ -32,7 +32,7 @@ func (q *Queries) GetCustomer(ctx context.Context, customerNo string) (GetCustom
 const getInvoice = `-- name: GetInvoice :one
 SELECT o.order_id, o.invoice_no, o.invoice_date, o.customer_no, o.bill_to_name,
        s.salesperson_no, s.name AS salesperson_name, o.ship_to_name,
-       a.address1, a.address2, a.city, a.state, a.zip, a.country
+       a.address1, a.address2, a.address3, a.city, a.state, a.zip, a.country, o.invoice_total
 FROM orders o
 JOIN salespeople s ON s.salesperson_no = o.salesperson_no
 JOIN ship_to_addresses a ON a.address_id = o.ship_to_address_id
@@ -50,10 +50,12 @@ type GetInvoiceRow struct {
 	ShipToName      string
 	Address1        string
 	Address2        string
+	Address3        string
 	City            string
 	State           string
 	Zip             string
 	Country         string
+	InvoiceTotal    int64
 }
 
 func (q *Queries) GetInvoice(ctx context.Context, invoiceNo string) (GetInvoiceRow, error) {
@@ -70,10 +72,12 @@ func (q *Queries) GetInvoice(ctx context.Context, invoiceNo string) (GetInvoiceR
 		&i.ShipToName,
 		&i.Address1,
 		&i.Address2,
+		&i.Address3,
 		&i.City,
 		&i.State,
 		&i.Zip,
 		&i.Country,
+		&i.InvoiceTotal,
 	)
 	return i, err
 }
@@ -92,7 +96,7 @@ func (q *Queries) GetSalesperson(ctx context.Context, salespersonNo string) (Sal
 }
 
 const listCustomerAddresses = `-- name: ListCustomerAddresses :many
-SELECT a.address_id, a.address1, a.address2, a.city, a.state, a.zip, a.country,
+SELECT a.address_id, a.address1, a.address2, a.address3, a.city, a.state, a.zip, a.country,
        o.ship_to_name
 FROM ship_to_addresses a
 JOIN orders o ON o.order_id = (
@@ -102,13 +106,14 @@ JOIN orders o ON o.order_id = (
     ORDER BY history.invoice_date DESC, history.invoice_no DESC
     LIMIT 1
 )
-ORDER BY a.city, a.state, a.address1, a.address2, a.zip, a.country
+ORDER BY a.city, a.state, a.address1, a.address2, a.address3, a.zip, a.country
 `
 
 type ListCustomerAddressesRow struct {
 	AddressID  int64
 	Address1   string
 	Address2   string
+	Address3   string
 	City       string
 	State      string
 	Zip        string
@@ -130,6 +135,7 @@ func (q *Queries) ListCustomerAddresses(ctx context.Context, customerNo string) 
 			&i.AddressID,
 			&i.Address1,
 			&i.Address2,
+			&i.Address3,
 			&i.City,
 			&i.State,
 			&i.Zip,
@@ -151,16 +157,13 @@ func (q *Queries) ListCustomerAddresses(ctx context.Context, customerNo string) 
 
 const listCustomerInvoices = `-- name: ListCustomerInvoices :many
 SELECT o.invoice_no, o.invoice_date, o.ship_to_name,
-       a.address1, a.address2, a.city, a.state, a.zip, a.country,
-       CAST(COALESCE(SUM(l.extension_amount), 0) AS INTEGER) AS invoice_total
+       a.address1, a.address2, a.address3, a.city, a.state, a.zip, a.country, o.invoice_total
 FROM orders o
 JOIN ship_to_addresses a ON a.address_id = o.ship_to_address_id
-LEFT JOIN order_lines l ON l.order_id = o.order_id
 WHERE o.customer_no = ?1
   AND (CAST(?2 AS INTEGER) = 0 OR o.ship_to_address_id = ?2)
   AND (CAST(?3 AS TEXT) = '' OR o.invoice_date >= ?3)
   AND (CAST(?4 AS TEXT) = '' OR o.invoice_date <= ?4)
-GROUP BY o.order_id
 ORDER BY o.invoice_date DESC, o.invoice_no DESC
 `
 
@@ -177,6 +180,7 @@ type ListCustomerInvoicesRow struct {
 	ShipToName   string
 	Address1     string
 	Address2     string
+	Address3     string
 	City         string
 	State        string
 	Zip          string
@@ -204,6 +208,7 @@ func (q *Queries) ListCustomerInvoices(ctx context.Context, arg ListCustomerInvo
 			&i.ShipToName,
 			&i.Address1,
 			&i.Address2,
+			&i.Address3,
 			&i.City,
 			&i.State,
 			&i.Zip,
@@ -381,10 +386,11 @@ func (q *Queries) ListInvoiceLines(ctx context.Context, orderID int64) ([]ListIn
 const listInvoices = `-- name: ListInvoices :many
 SELECT o.invoice_no, o.invoice_date, o.customer_no, o.bill_to_name,
        s.salesperson_no, s.name AS salesperson_name, a.city, a.state, a.zip, a.country,
-       CAST(COALESCE(SUM(CASE WHEN CAST(?1 AS TEXT) = '' OR l.item_code = ?1
-                             THEN l.extension_amount ELSE 0 END), 0) AS INTEGER) AS sales_amount
+       CAST(CASE WHEN CAST(?1 AS TEXT) = '' THEN o.invoice_total
+                 ELSE (SELECT SUM(l.extension_amount) FROM order_lines l
+                       WHERE l.order_id = o.order_id AND l.item_code = ?1)
+            END AS INTEGER) AS sales_amount
 FROM orders o
-LEFT JOIN order_lines l ON l.order_id = o.order_id
 JOIN salespeople s ON s.salesperson_no = o.salesperson_no
 JOIN ship_to_addresses a ON a.address_id = o.ship_to_address_id
 WHERE (CAST(?2 AS TEXT) = '' OR o.customer_no = ?2
@@ -395,8 +401,9 @@ WHERE (CAST(?2 AS TEXT) = '' OR o.customer_no = ?2
   AND (CAST(?5 AS TEXT) = '' OR o.salesperson_no = ?5
        OR instr(lower(s.name), lower(?5)) > 0)
   AND (CAST(?6 AS TEXT) = '' OR o.salesperson_no = ?6)
-GROUP BY o.order_id
-HAVING ?1 = '' OR COUNT(CASE WHEN l.item_code = ?1 THEN 1 END) > 0
+  AND (?1 = '' OR EXISTS (
+      SELECT 1 FROM order_lines l WHERE l.order_id = o.order_id AND l.item_code = ?1
+  ))
 ORDER BY o.invoice_date DESC, o.invoice_no DESC
 `
 

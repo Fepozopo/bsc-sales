@@ -1,4 +1,5 @@
-// Package importdryrun validates batches of ERP workbooks in disposable SQLite storage.
+// Package importdryrun validates staged ERP workbooks and can commit an approved
+// batch to a private SQLite database.
 package importdryrun
 
 import (
@@ -8,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	_ "modernc.org/sqlite" // Register the pure-Go SQLite driver with database/sql.
 )
@@ -16,6 +18,15 @@ const (
 	baselineBatch = 0
 	incomingBatch = 1
 	maxIssues     = 25
+)
+
+const (
+	// QuantityScale is the database's decimal scale for shipped quantities.
+	QuantityScale = 3
+	// PriceScale is the database's decimal scale for USD unit prices.
+	PriceScale = 6
+	// AmountScale is the database's decimal scale for extensions and invoice totals.
+	AmountScale = 2
 )
 
 // Options configures the comparison baseline, scratch location, numeric scales,
@@ -27,6 +38,7 @@ type Options struct {
 	QuantityScale int
 	PriceScale    int
 	AmountScale   int
+	Target        Target
 }
 
 // Sheet describes the proposed mapping and number of data rows read from a worksheet.
@@ -48,10 +60,21 @@ type Issue struct {
 
 // Report summarizes the dry run. A nil Comparison means validation blocked comparison.
 type Report struct {
-	Sheets     []Sheet     `json:"sheets"`
-	ErrorCount int         `json:"error_count"`
-	Issues     []Issue     `json:"issues,omitempty"`
-	Comparison *Comparison `json:"comparison,omitempty"`
+	Sheets     []Sheet        `json:"sheets"`
+	ErrorCount int            `json:"error_count"`
+	ErrorKinds map[string]int `json:"error_kinds,omitempty"`
+	Issues     []Issue        `json:"issues,omitempty"`
+	Comparison *Comparison    `json:"comparison,omitempty"`
+	History    *History       `json:"history,omitempty"`
+	Committed  bool           `json:"committed,omitempty"`
+}
+
+// History summarizes validated incoming identifiers and basic ship-to ZIP coverage.
+type History struct {
+	CustomersAcrossDivisions int `json:"customer_numbers_across_divisions"`
+	USZipCandidates          int `json:"us_zip_candidates"`
+	USWithoutUsableZIP       int `json:"us_without_zip_candidate"`
+	NonUSShipTo              int `json:"non_us_ship_to"`
 }
 
 // Comparison counts incoming invoices by overlap, document type, and missing source.
@@ -74,15 +97,20 @@ func (r Report) Blocked() bool {
 // addIssue records all error counts while bounding the diagnostic output.
 func (r *Report) addIssue(sheet Sheet, row int, message string) {
 	r.ErrorCount++
+	if r.ErrorKinds == nil {
+		r.ErrorKinds = make(map[string]int)
+	}
+	r.ErrorKinds[message]++
 	if len(r.Issues) < maxIssues {
 		r.Issues = append(r.Issues, Issue{sheet.File, sheet.Name, row, message})
 	}
 }
 
-// Run validates workbooks and compares them with an optional XLSX baseline. Both
-// batches are staged privately; the comparison is read-only and no application
-// database is opened. It returns input problems in Report and operational errors separately.
+// Run validates workbooks in private staging and previews against a workbook or
+// database baseline. A database write requires approval of the validated report.
+// It returns input problems in Report and operational errors separately.
 func Run(ctx context.Context, paths []string, options Options) (report Report, err error) {
+	started := time.Now()
 	if len(paths) == 0 {
 		return report, errors.New("at least one incoming workbook is required")
 	}
@@ -109,7 +137,16 @@ func Run(ctx context.Context, paths []string, options Options) (report Report, e
 	if err := stage(ctx, db, scratch, paths, options, &report); err != nil {
 		return report, err
 	}
-	if report.ErrorCount == 0 {
+	if report.ErrorCount != 0 {
+		return report, nil
+	}
+	report.History, err = auditHistory(ctx, db)
+	if err != nil {
+		return report, err
+	}
+	if options.Target.Path != "" {
+		err = loadTarget(ctx, options.Target, dbPath, &report, started)
+	} else {
 		report.Comparison, err = compare(ctx, dbPath)
 	}
 	return report, err
@@ -117,6 +154,19 @@ func Run(ctx context.Context, paths []string, options Options) (report Report, e
 
 // validate rejects unsupported scales and mapping keys before opening any files.
 func (o Options) validate() error {
+	if o.Target.Path == "" && o.Target.Confirm != nil {
+		return errors.New("commit requires a migrated private database")
+	}
+	if o.Target.Path != "" {
+		if len(o.Baseline) != 0 || o.QuantityScale != QuantityScale || o.PriceScale != PriceScale || o.AmountScale != AmountScale {
+			return fmt.Errorf("database comparison requires schema scales %d/%d/%d and no workbook baseline",
+				QuantityScale, PriceScale, AmountScale)
+		}
+		info, err := os.Stat(o.Target.Path)
+		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 {
+			return errors.New("database must exist and be a private file (owner access only)")
+		}
+	}
 	for _, scale := range []int{o.QuantityScale, o.PriceScale, o.AmountScale} {
 		if scale < 0 || scale > 18 {
 			return errors.New("numeric scales must be between 0 and 18")

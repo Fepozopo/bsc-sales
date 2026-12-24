@@ -1,7 +1,8 @@
-// Command import-dry-run validates ERP workbooks without opening a reporting database.
+// Command import-dry-run validates ERP workbooks and optionally commits them to a private database.
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"flag"
@@ -22,14 +23,17 @@ func main() {
 // run parses local input, writes the redacted report as JSON and returns an exit code.
 func run() int {
 	o := importdryrun.Options{ValueColumns: make(map[string]int)}
+	var commit bool
 	flag.Usage = func() {
 		fmt.Fprintln(flag.CommandLine.Output(), "Usage: import-dry-run [options] incoming.xlsx [more.xlsx ...]")
 		flag.PrintDefaults()
 	}
 	flag.StringVar(&o.TempDir, "temp-dir", "", "parent directory for private scratch files (default: system temp)")
-	flag.IntVar(&o.QuantityScale, "quantity-scale", 3, "stored decimal places for shipped quantities")
-	flag.IntVar(&o.PriceScale, "price-scale", 3, "stored decimal places for unit prices")
-	flag.IntVar(&o.AmountScale, "amount-scale", 2, "stored decimal places for extension amounts")
+	flag.StringVar(&o.Target.Path, "database", "", "migrated private SQLite database for overlap checks")
+	flag.BoolVar(&commit, "commit", false, "after the dry run, prompt before inserting into -database")
+	flag.IntVar(&o.QuantityScale, "quantity-scale", importdryrun.QuantityScale, "stored decimal places for shipped quantities")
+	flag.IntVar(&o.PriceScale, "price-scale", importdryrun.PriceScale, "stored decimal places for unit prices")
+	flag.IntVar(&o.AmountScale, "amount-scale", importdryrun.AmountScale, "stored decimal places for extension amounts")
 	flag.Func("baseline", "existing-invoice workbook for comparison (repeatable)", func(path string) error {
 		o.Baseline = append(o.Baseline, path)
 		return nil
@@ -48,6 +52,9 @@ func run() int {
 		flag.Usage()
 		return 2
 	}
+	if commit {
+		o.Target.Confirm = confirm
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	report, err := importdryrun.Run(ctx, flag.Args(), o)
@@ -65,4 +72,16 @@ func run() int {
 		return 1
 	}
 	return 0
+}
+
+// confirm displays the validated preview and accepts only the explicit word commit.
+func confirm(report importdryrun.Report) bool {
+	preview := json.NewEncoder(os.Stderr)
+	preview.SetIndent("", "  ")
+	if err := preview.Encode(report); err != nil {
+		return false
+	}
+	fmt.Fprint(os.Stderr, "Type commit to write this batch to the specified database: ")
+	scanner := bufio.NewScanner(os.Stdin)
+	return scanner.Scan() && strings.TrimSpace(scanner.Text()) == "commit"
 }
