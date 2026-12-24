@@ -66,7 +66,7 @@ type customerPage struct {
 	SalesTotal    int64
 }
 
-// inactiveCustomersPage holds the cutoff date and customers with no newer invoices.
+// inactiveCustomersPage holds the cutoff date and customers whose latest purchase meets it.
 type inactiveCustomersPage struct {
 	Title     string
 	Cutoff    string
@@ -161,7 +161,7 @@ func (s site) showInvoices(w http.ResponseWriter, r *http.Request, page invoiceL
 	render(w, "invoices.html", page)
 }
 
-// inactiveCustomers lists each customer whose most recent invoice meets the cutoff.
+// inactiveCustomers lists each customer whose most recent purchase invoice meets the cutoff.
 func (s site) inactiveCustomers(w http.ResponseWriter, r *http.Request) {
 	cutoff := r.URL.Query().Get("cutoff")
 	if cutoff == "" {

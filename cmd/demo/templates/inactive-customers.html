@@ -1,9 +1,9 @@
 {{template "header" .}}
 <h1>Inactive customers</h1>
-<p class="muted">See customers with no invoice after the cutoff date. The default is one year ago.</p>
+<p class="muted">See customers whose latest purchase invoice was on or before the cutoff date. Credits do not count as purchases. The default is one year ago.</p>
 
 <form class="panel filters" method="get" action="/inactive-customers">
-  <label class="wide">Latest invoice on or before
+  <label class="wide">Latest purchase invoice on or before
     <input type="date" name="cutoff" value="{{.Cutoff}}" required>
   </label>
   <div class="form-actions wide">
@@ -20,15 +20,15 @@
   <div class="table-frame" tabindex="0" role="region" aria-label="Inactive customers">
     <table>
       <thead>
-        <tr><th scope="col">Customer</th><th scope="col">Customer no.</th><th scope="col">Latest invoice date</th><th scope="col">Invoice no.</th></tr>
+        <tr><th scope="col">Customer</th><th scope="col">Customer no.</th><th scope="col">Latest purchase invoice date</th><th scope="col">Purchase invoice no.</th></tr>
       </thead>
       <tbody>
         {{range .Customers}}
         <tr>
           <td><a href="/customers/{{pathEscape .CustomerNo}}">{{.BillToName}}</a></td>
           <td>{{.CustomerNo}}</td>
-          <td><time datetime="{{.InvoiceDate}}">{{.InvoiceDate}}</time></td>
-          <td><a href="/invoices/{{pathEscape .InvoiceNo}}">{{.InvoiceNo}}</a></td>
+          <td><time datetime="{{.PurchaseInvoiceDate}}">{{.PurchaseInvoiceDate}}</time></td>
+          <td><a href="/invoices/{{pathEscape .PurchaseInvoiceNo}}">{{.PurchaseInvoiceNo}}</a></td>
         </tr>
         {{end}}
       </tbody>

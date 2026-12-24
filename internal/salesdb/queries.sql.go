@@ -284,27 +284,28 @@ func (q *Queries) ListCustomerItems(ctx context.Context, arg ListCustomerItemsPa
 }
 
 const listInactiveCustomers = `-- name: ListInactiveCustomers :many
-WITH customer_history AS (
+WITH purchases AS (
     SELECT customer_no, bill_to_name, invoice_no, invoice_date,
            ROW_NUMBER() OVER (
                PARTITION BY customer_no ORDER BY invoice_date DESC, invoice_no DESC
            ) AS recency
     FROM orders
+    WHERE document_type = 'purchase'
 )
-SELECT customer_no, bill_to_name, invoice_no, invoice_date
-FROM customer_history
+SELECT customer_no, bill_to_name, invoice_no AS purchase_invoice_no, invoice_date AS purchase_invoice_date
+FROM purchases
 WHERE recency = 1 AND invoice_date <= CAST(?1 AS TEXT)
 ORDER BY invoice_date, bill_to_name, customer_no
 `
 
 type ListInactiveCustomersRow struct {
-	CustomerNo  string
-	BillToName  string
-	InvoiceNo   string
-	InvoiceDate string
+	CustomerNo          string
+	BillToName          string
+	PurchaseInvoiceNo   string
+	PurchaseInvoiceDate string
 }
 
-// Rank the full history first: an older invoice alone does not make a customer inactive.
+// Rank purchases before applying the cutoff so only a later purchase resets inactivity.
 func (q *Queries) ListInactiveCustomers(ctx context.Context, cutoff string) ([]ListInactiveCustomersRow, error) {
 	rows, err := q.db.QueryContext(ctx, listInactiveCustomers, cutoff)
 	if err != nil {
@@ -317,8 +318,8 @@ func (q *Queries) ListInactiveCustomers(ctx context.Context, cutoff string) ([]L
 		if err := rows.Scan(
 			&i.CustomerNo,
 			&i.BillToName,
-			&i.InvoiceNo,
-			&i.InvoiceDate,
+			&i.PurchaseInvoiceNo,
+			&i.PurchaseInvoiceDate,
 		); err != nil {
 			return nil, err
 		}

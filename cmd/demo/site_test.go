@@ -99,7 +99,7 @@ func TestSalespersonHistory(t *testing.T) {
 }
 
 // TestInactiveCustomers verifies that the inclusive cutoff applies to the
-// last invoice across the customer's entire history and yields one row per customer.
+// last purchase invoice, ignoring later credits and yielding one row per customer.
 func TestInactiveCustomers(t *testing.T) {
 	site := testSite(t)
 	requireText(t, getPage(t, site, "/", http.StatusOK), `href="/inactive-customers">Inactive customers`)
@@ -116,6 +116,14 @@ func TestInactiveCustomers(t *testing.T) {
 	if count := strings.Count(body, `href="/customers/00042"`); count != 1 {
 		t.Errorf("inactive report rendered %d rows for Juniper, want 1", count)
 	}
+
+	body = getPage(t, site, "/inactive-customers?cutoff=2026-05-18", http.StatusOK)
+	requireText(t, body, "Latest purchase invoice", `href="/customers/00057">Larkspur Books`,
+		`<time datetime="2026-05-18">2026-05-18</time>`, `href="/invoices/000104"`)
+	excludeText(t, body, "2026-05-22", `href="/invoices/000105"`, `href="/customers/00071"`)
+
+	body = getPage(t, site, "/customers/00057", http.StatusOK)
+	requireText(t, body, `href="/invoices/000105"`, "Total sales <strong>$60.00</strong>")
 
 	body = getPage(t, site, "/inactive-customers?cutoff=2024-10-17", http.StatusOK)
 	requireText(t, body, "No customers match this cutoff")

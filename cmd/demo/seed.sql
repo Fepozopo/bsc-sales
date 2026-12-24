@@ -12,15 +12,15 @@ INSERT INTO ship_to_addresses (address_id, address1, address2, city, state, zip,
     (6, '30 Example Way', '', 'Portland', 'OR', '97201', '');
 
 INSERT INTO orders (order_id, invoice_no, invoice_date, customer_no, bill_to_name, salesperson_no,
-                    ship_to_address_id, ship_to_name) VALUES
-    (1, '000101', '2026-05-04', '00042', 'Juniper Paper Co.', '007', 1, 'Juniper Receiving'),
-    (2, '000102', '2026-05-09', '00042', 'Juniper Paper Co.', '007', 1, 'Juniper Studio'),
-    (3, '000103', '2026-05-14', '00042', 'Juniper Paper Co.', '012', 2, 'Juniper Receiving'),
-    (4, '000104', '2026-05-18', '00057', 'Larkspur Books', '012', 3, 'Larkspur Stockroom'),
-    (5, '000105', '2026-05-22', '00057', 'Larkspur Books', '012', 3, 'Larkspur Stockroom'),
-    (6, '000106', '2024-10-18', '00063', 'Blue Finch Supply', '024', 4, 'Blue Finch Receiving'),
-    (7, '000107', '2026-06-01', '00071', 'Foxglove Gifts', '024', 5, 'Foxglove Stockroom'),
-    (8, '000108', '2026-06-02', '00071', 'Foxglove Gifts', '024', 6, 'Foxglove Outlet');
+                    ship_to_address_id, ship_to_name, document_type) VALUES
+    (1, '000101', '2026-05-04', '00042', 'Juniper Paper Co.', '007', 1, 'Juniper Receiving', 'purchase'),
+    (2, '000102', '2026-05-09', '00042', 'Juniper Paper Co.', '007', 1, 'Juniper Studio', 'purchase'),
+    (3, '000103', '2026-05-14', '00042', 'Juniper Paper Co.', '012', 2, 'Juniper Receiving', 'purchase'),
+    (4, '000104', '2026-05-18', '00057', 'Larkspur Books', '012', 3, 'Larkspur Stockroom', 'purchase'),
+    (5, '000105', '2026-05-22', '00057', 'Larkspur Books', '012', 3, 'Larkspur Stockroom', 'credit'),
+    (6, '000106', '2024-10-18', '00063', 'Blue Finch Supply', '024', 4, 'Blue Finch Receiving', 'purchase'),
+    (7, '000107', '2026-06-01', '00071', 'Foxglove Gifts', '024', 5, 'Foxglove Stockroom', 'purchase'),
+    (8, '000108', '2026-06-02', '00071', 'Foxglove Gifts', '024', 6, 'Foxglove Outlet', 'purchase');
 
 -- Columns mirror ItemCode, ItemCodeDesc and ExtensionAmt. The first line has
 -- a discount, so its $30 extension deliberately differs from quantity × price.

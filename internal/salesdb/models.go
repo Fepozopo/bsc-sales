@@ -4,6 +4,10 @@
 
 package salesdb
 
+import (
+	"database/sql"
+)
+
 type Order struct {
 	OrderID         int64
 	InvoiceNo       string
@@ -13,6 +17,7 @@ type Order struct {
 	SalespersonNo   string
 	ShipToAddressID int64
 	ShipToName      string
+	DocumentType    sql.NullString
 }
 
 type OrderLine struct {

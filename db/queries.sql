@@ -49,16 +49,17 @@ ORDER BY invoice_date DESC, invoice_no DESC
 LIMIT 1;
 
 -- name: ListInactiveCustomers :many
--- Rank the full history first: an older invoice alone does not make a customer inactive.
-WITH customer_history AS (
+-- Rank purchases before applying the cutoff so only a later purchase resets inactivity.
+WITH purchases AS (
     SELECT customer_no, bill_to_name, invoice_no, invoice_date,
            ROW_NUMBER() OVER (
                PARTITION BY customer_no ORDER BY invoice_date DESC, invoice_no DESC
            ) AS recency
     FROM orders
+    WHERE document_type = 'purchase'
 )
-SELECT customer_no, bill_to_name, invoice_no, invoice_date
-FROM customer_history
+SELECT customer_no, bill_to_name, invoice_no AS purchase_invoice_no, invoice_date AS purchase_invoice_date
+FROM purchases
 WHERE recency = 1 AND invoice_date <= CAST(sqlc.arg(cutoff) AS TEXT)
 ORDER BY invoice_date, bill_to_name, customer_no;
 
