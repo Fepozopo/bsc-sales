@@ -381,7 +381,6 @@ func (q *Queries) ListInvoiceLines(ctx context.Context, orderID int64) ([]ListIn
 const listInvoices = `-- name: ListInvoices :many
 SELECT o.invoice_no, o.invoice_date, o.customer_no, o.bill_to_name,
        s.salesperson_no, s.name AS salesperson_name, a.city, a.state, a.zip, a.country,
-       COUNT(l.line_id) AS line_count,
        CAST(COALESCE(SUM(CASE WHEN CAST(?1 AS TEXT) = '' OR l.item_code = ?1
                              THEN l.extension_amount ELSE 0 END), 0) AS INTEGER) AS sales_amount
 FROM orders o
@@ -421,11 +420,10 @@ type ListInvoicesRow struct {
 	State           string
 	Zip             string
 	Country         string
-	LineCount       int64
 	SalesAmount     int64
 }
 
-// Keep the full invoice's line count even when only one SKU contributes sales.
+// When filtering by SKU, only matching lines contribute to sales.
 func (q *Queries) ListInvoices(ctx context.Context, arg ListInvoicesParams) ([]ListInvoicesRow, error) {
 	rows, err := q.db.QueryContext(ctx, listInvoices,
 		arg.Sku,
@@ -453,7 +451,6 @@ func (q *Queries) ListInvoices(ctx context.Context, arg ListInvoicesParams) ([]L
 			&i.State,
 			&i.Zip,
 			&i.Country,
-			&i.LineCount,
 			&i.SalesAmount,
 		); err != nil {
 			return nil, err

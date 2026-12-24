@@ -45,7 +45,7 @@
         <tr>
           <th scope="col">Invoice date</th><th scope="col">Invoice no.</th>
           <th scope="col">Customer</th><th scope="col">Salesperson</th>
-          <th scope="col">Ship-to city/state</th><th scope="col" class="number">Lines</th>
+          <th scope="col">Ship-to city/state</th>
           <th scope="col" class="number">{{if .Filters.Sku}}Matching item sales{{else}}Invoice total{{end}}</th>
         </tr>
       </thead>
@@ -57,7 +57,6 @@
           <td><a href="/customers/{{pathEscape .CustomerNo}}">{{.BillToName}}</a> <small>{{.CustomerNo}}</small></td>
           <td>{{if $.Salesperson.SalespersonNo}}{{.SalespersonName}}{{else}}<a href="/salespeople/{{pathEscape .SalespersonNo}}">{{.SalespersonName}}</a>{{end}} <small>{{.SalespersonNo}}</small></td>
           <td>{{.City}}, {{.State}}</td>
-          <td class="number">{{.LineCount}}</td>
           <td class="number">{{money .SalesAmount}}</td>
         </tr>
         {{end}}

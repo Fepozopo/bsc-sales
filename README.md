@@ -52,3 +52,15 @@ sqlc generate
 ```
 
 The demo stores quantities in thousandths of a unit and prices and extensions in USD cents. These scales are provisional until the real exports are audited. Sales use the signed extension amount (`ExtensionAmt`), including credits; the app doesn't recompute it from quantity and unit price.
+
+## Dry-run an ERP export
+
+Pass the original data-only `.xlsx` workbooks together as one batch. The command streams their sheets, infers the alternating label/value mapping, calculates full invoice totals, and outputs a JSON report. It creates and removes its own private SQLite staging database; it never opens the demo or reporting database.
+
+```sh
+go run ./cmd/import-dry-run data_exports/InvoiceDeail_CUSTOM-2020.xlsx
+```
+
+For an overlap check, pass one or more `-baseline existing.xlsx` options before the incoming paths. The baseline is a separate set of workbooks representing already-known invoices; without it, all valid invoices count as new. For a reviewed incoming mapping override, use `-map ItemCode=46` (one-based value column) before the paths. The report shows the effective mapping per sheet. Invalid input or a conflicting invoice blocks the batch; the compiled command exits 1 for a blocked batch and 2 for an operational error.
+
+Defaults are three decimal places for quantity and unit price and two for `ExtensionAmt`. Change them with `-quantity-scale`, `-price-scale`, or `-amount-scale` if the export calls for it; the tool rejects values it cannot represent exactly. A negative invoice total is a credit, and a zero total is a purchase. Blank sales sources are accepted and counted separately; all lines of each invoice must agree on the sales source. If the system temp volume is small, use `-temp-dir` with a private directory on a volume with room for unpacked worksheet XML and SQLite staging.
