@@ -1,0 +1,80 @@
+{{template "header" .}}
+{{if .Salesperson.SalespersonNo}}
+<p class="back"><a href="/">← All invoices</a></p>
+<h1>{{.Salesperson.Name}}</h1>
+<p class="muted">Salesperson {{.Salesperson.SalespersonNo}}</p>
+<form class="panel filters" method="get" action="/salespeople/{{pathEscape .Salesperson.SalespersonNo}}">
+  {{template "date-fields" .Filters}}
+  <div class="form-actions wide">
+    <button type="submit">Apply dates</button>
+    <a href="/salespeople/{{pathEscape .Salesperson.SalespersonNo}}">Clear dates</a>
+  </div>
+</form>
+<h2>Invoice history</h2>
+{{else}}
+<h1>Invoices</h1>
+<p class="muted">Look up an invoice or explore sales by date, salesperson, and item.</p>
+
+<form class="panel filters" method="get" action="/">
+  <label class="wide">Quick search
+    <input name="q" value="{{.Filters.Search}}" placeholder="Customer name, customer no., or invoice no.">
+  </label>
+  <label class="wide">Salesperson
+    <input name="salesperson" value="{{.Filters.Salesperson}}" placeholder="Partial name or exact salesperson no.">
+  </label>
+  {{template "date-fields" .Filters}}
+  <label class="wide">Item code (SKU)
+    <input name="sku" value="{{.Filters.Sku}}" placeholder="e.g. PAD-01">
+  </label>
+  <div class="form-actions wide">
+    <button type="submit">Apply filters</button>
+    <a href="/">Clear all</a>
+  </div>
+</form>
+{{end}}
+
+<section aria-label="Results">
+  <div class="summary">
+    <p>{{len .Invoices}} {{if eq (len .Invoices) 1}}invoice{{else}}invoices{{end}}</p>
+    <p>{{if .Filters.Sku}}Matching item sales{{else}}Total sales{{end}} <strong>{{money .SalesTotal}}</strong></p>
+  </div>
+  {{if .Invoices}}
+  <div class="table-frame" tabindex="0" role="region" aria-label="Invoice results">
+    <table>
+      <thead>
+        <tr>
+          <th scope="col">Invoice date</th><th scope="col">Invoice no.</th>
+          <th scope="col">Customer</th><th scope="col">Salesperson</th>
+          <th scope="col">Ship-to city/state</th><th scope="col" class="number">Lines</th>
+          <th scope="col" class="number">{{if .Filters.Sku}}Matching item sales{{else}}Invoice total{{end}}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .Invoices}}
+        <tr>
+          <td class="nowrap"><time datetime="{{.InvoiceDate}}">{{.InvoiceDate}}</time></td>
+          <td><a href="/invoices/{{pathEscape .InvoiceNo}}">{{.InvoiceNo}}</a></td>
+          <td><a href="/customers/{{pathEscape .CustomerNo}}">{{.BillToName}}</a> <small>{{.CustomerNo}}</small></td>
+          <td>{{if $.Salesperson.SalespersonNo}}{{.SalespersonName}}{{else}}<a href="/salespeople/{{pathEscape .SalespersonNo}}">{{.SalespersonName}}</a>{{end}} <small>{{.SalespersonNo}}</small></td>
+          <td>{{.City}}, {{.State}}</td>
+          <td class="number">{{.LineCount}}</td>
+          <td class="number">{{money .SalesAmount}}</td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+  {{else}}
+  <div class="panel empty">
+    {{if .Salesperson.SalespersonNo}}
+    <h2>No invoices match</h2>
+    <p>Try a different date range or clear the dates to see all invoices for this salesperson.</p>
+    {{else}}
+    <h2>No invoices match</h2>
+    <p>Try a different name, check that numbers include leading zeros, or remove a filter.</p>
+    <a href="/">Clear all filters and search</a>
+    {{end}}
+  </div>
+  {{end}}
+</section>
+{{template "footer"}}

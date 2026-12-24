@@ -1,0 +1,9 @@
+version: "2"
+sql:
+  - engine: sqlite
+    schema: db/migrations
+    queries: db/queries.sql
+    gen:
+      go:
+        package: salesdb
+        out: internal/salesdb

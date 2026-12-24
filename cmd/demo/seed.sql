@@ -1,0 +1,31 @@
+INSERT INTO salespeople (salesperson_no, name) VALUES
+    ('007', 'Alex Rivera'),
+    ('012', 'Morgan Chen'),
+    ('024', 'Samir Patel');
+
+INSERT INTO ship_to_addresses (address_id, address1, address2, city, state, zip, country) VALUES
+    (1, '100 Sample Avenue', 'Suite 100', 'Portland', 'OR', '97201', 'US'),
+    (2, '100 Sample Avenue', 'Suite 200', 'Portland', 'OR', '97201', 'US'),
+    (3, '20 Example Lane', '', 'Boise', 'ID', '83702', 'US'),
+    (4, '5 Demo Way', '', 'Burlington', 'VT', '05401', 'US');
+
+INSERT INTO orders (order_id, invoice_no, invoice_date, customer_no, bill_to_name, salesperson_no,
+                    ship_to_address_id, ship_to_name) VALUES
+    (1, '000101', '2026-05-04', '00042', 'Juniper Paper Co.', '007', 1, 'Juniper Receiving'),
+    (2, '000102', '2026-05-09', '00042', 'Juniper Paper Co.', '007', 1, 'Juniper Studio'),
+    (3, '000103', '2026-05-14', '00042', 'Juniper Paper Co.', '012', 2, 'Juniper Receiving'),
+    (4, '000104', '2026-05-18', '00057', 'Larkspur Books', '012', 3, 'Larkspur Stockroom'),
+    (5, '000105', '2026-05-22', '00057', 'Larkspur Books', '012', 3, 'Larkspur Stockroom'),
+    (6, '000106', '2024-10-18', '00063', 'Blue Finch Supply', '024', 4, 'Blue Finch Receiving');
+
+-- Columns mirror ItemCode, ItemCodeDesc and ExtensionAmt. The first line has
+-- a discount, so its $30 extension deliberately differs from quantity × price.
+INSERT INTO order_lines (order_id, item_code, item_code_desc, quantity_shipped, unit_price, extension_amount) VALUES
+    (1, 'PAD-01', 'Pocket notepad', 2000, 2000, 3000),
+    (1, 'BOX-02', 'Counter display box', 1000, 7000, 7000),
+    (2, 'INK-03', 'Indigo ink refill', 1500, 1200, 1800),
+    (3, 'PAD-01', 'Pocket notepad', 3000, 2000, 6000),
+    (3, 'TAG-04', 'Kraft gift tag', 10000, 150, 1500),
+    (4, 'PAD-01', 'Pocket notepad', 4000, 2000, 8000),
+    (5, 'PAD-01', 'Pocket notepad', -1000, 2000, -2000),
+    (6, 'RUL-05', 'Desk ruler', 5000, 900, 4500);

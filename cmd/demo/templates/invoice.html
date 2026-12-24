@@ -1,0 +1,36 @@
+{{template "header" .}}
+<p class="back"><a href="/">← All invoices</a></p>
+<h1>Invoice {{.Invoice.InvoiceNo}}</h1>
+
+<dl class="panel metadata">
+  <div><dt>Invoice date</dt><dd><time datetime="{{.Invoice.InvoiceDate}}">{{.Invoice.InvoiceDate}}</time></dd></div>
+  <div><dt>Customer</dt><dd><a href="/customers/{{pathEscape .Invoice.CustomerNo}}">{{.Invoice.BillToName}}</a> <small>{{.Invoice.CustomerNo}}</small></dd></div>
+  <div><dt>Salesperson</dt><dd><a href="/salespeople/{{pathEscape .Invoice.SalespersonNo}}">{{.Invoice.SalespersonName}}</a> <small>{{.Invoice.SalespersonNo}}</small></dd></div>
+  <div><dt>Ship to</dt><dd>{{.Invoice.ShipToName}}<br>{{template "address" .Invoice}}</dd></div>
+</dl>
+
+<h2>Line items</h2>
+<div class="table-frame" tabindex="0" role="region" aria-label="Invoice line items">
+  <table>
+    <thead>
+      <tr>
+        <th scope="col">Item code (SKU)</th><th scope="col">Description</th>
+        <th scope="col" class="number">Quantity shipped</th><th scope="col" class="number">Unit price</th>
+        <th scope="col" class="number">Extension amount</th>
+      </tr>
+    </thead>
+    <tbody>
+      {{range .Lines}}
+      <tr>
+        <td>{{.ItemCode}}</td><td>{{.ItemCodeDesc}}</td>
+        <td class="number">{{quantity .QuantityShipped}}</td><td class="number">{{money .UnitPrice}}</td>
+        <td class="number">{{money .ExtensionAmount}}</td>
+      </tr>
+      {{end}}
+    </tbody>
+    <tfoot>
+      <tr><th scope="row" colspan="4" class="number">Full invoice total</th><td class="number">{{money .Total}}</td></tr>
+    </tfoot>
+  </table>
+</div>
+{{template "footer"}}

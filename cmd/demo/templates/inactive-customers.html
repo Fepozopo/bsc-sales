@@ -1,0 +1,44 @@
+{{template "header" .}}
+<h1>Inactive customers</h1>
+<p class="muted">See customers with no invoice after the cutoff date. The default is one year ago.</p>
+
+<form class="panel filters" method="get" action="/inactive-customers">
+  <label class="wide">Latest invoice on or before
+    <input type="date" name="cutoff" value="{{.Cutoff}}" required>
+  </label>
+  <div class="form-actions wide">
+    <button type="submit">Apply cutoff</button>
+    <a href="/inactive-customers">Reset to one year</a>
+  </div>
+</form>
+
+<section aria-label="Inactive customer results">
+  <div class="summary">
+    <p>{{len .Customers}} {{if eq (len .Customers) 1}}customer{{else}}customers{{end}}</p>
+  </div>
+  {{if .Customers}}
+  <div class="table-frame" tabindex="0" role="region" aria-label="Inactive customers">
+    <table>
+      <thead>
+        <tr><th scope="col">Customer</th><th scope="col">Customer no.</th><th scope="col">Latest invoice date</th><th scope="col">Invoice no.</th></tr>
+      </thead>
+      <tbody>
+        {{range .Customers}}
+        <tr>
+          <td><a href="/customers/{{pathEscape .CustomerNo}}">{{.BillToName}}</a></td>
+          <td>{{.CustomerNo}}</td>
+          <td><time datetime="{{.InvoiceDate}}">{{.InvoiceDate}}</time></td>
+          <td><a href="/invoices/{{pathEscape .InvoiceNo}}">{{.InvoiceNo}}</a></td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+  {{else}}
+  <div class="panel empty">
+    <h2>No customers match this cutoff</h2>
+    <p>Try a later date to include more customers.</p>
+  </div>
+  {{end}}
+</section>
+{{template "footer"}}

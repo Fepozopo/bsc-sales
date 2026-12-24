@@ -1,0 +1,40 @@
+# BSC Sales Explorer
+
+The local demo shows invoices, customer invoice and item histories, and filtered sales totals using fictional data.
+
+## Run the demo
+
+Use Go 1.27.5 or newer and install the [Goose CLI](https://pressly.github.io/goose/) with SQLite support. From the repository root:
+
+```sh
+go install github.com/pressly/goose/v3/cmd/goose@v3.30.2
+export PATH="$(go env GOPATH)/bin:$PATH"
+go run ./cmd/demo
+```
+
+Open [http://127.0.0.1:8080](http://127.0.0.1:8080). Press Ctrl+C to stop. Each run creates a fresh temporary database, applies Goose migrations, and loads `cmd/demo/seed.sql`. The app removes the database on normal shutdown. It only listens on `127.0.0.1` and doesn't need `data_exports/`. Keep this unauthenticated demo local and use synthetic data only.
+
+## Walkthrough
+
+1. Enter `juniper`, customer `00042`, or invoice `000101` in **Quick search** and click **Apply filters**. Open invoice **000101** for its complete lines and ship-to details.
+2. Click **Juniper Paper Co.** from the list or invoice. Choose **Suite 100** and click **Apply filters**. Both Juniper Receiving and Juniper Studio invoices belong to that suite. The Suite 200 invoice drops out of both histories, **Latest invoice** changes to `2026-05-09`, and **Total sales** shows **$118.00**. Add a **From date** of `2026-05-09` to narrow both histories and bring the total to **$18.00**.
+3. On **Invoices**, search for `juniper`, enter `riv` or `007` in **Salesperson**, and enter `PAD-01` in **Item code (SKU)**. Click **Apply filters** to see invoice `000101` and **$30.00** in matching item sales. Open the invoice to see its full **$100.00** total. The salesperson filter also works on its own and can be combined with date filters.
+4. Search for `no-such-customer` to see the empty state, then click **Clear all filters and search** to restore the full list.
+5. Open **Inactive customers**. The cutoff defaults to one year ago; change it to see customers whose latest invoice was on or before a different date. Try `2026-05-14` to see Blue Finch Supply and Juniper Paper Co. Click either customer to open their history.
+6. Click **Morgan Chen** on the invoice list or an invoice detail page to see all of Morgan's invoices, newest first. Apply `2026-05-18` through `2026-05-22` to see two invoices and **$60.00** in sales after the credit. On both history pages, dates are inclusive and either date can be left blank.
+
+## Development checks
+
+```sh
+go test ./...
+go vet ./...
+```
+
+The tests use Goose and fresh SQLite databases. Generated sqlc code is checked in. After changing `db/migrations/` or `db/queries.sql`, regenerate it from the repository root:
+
+```sh
+go install github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1
+sqlc generate
+```
+
+The demo stores quantities in thousandths of a unit and prices and extensions in USD cents. These scales are provisional until the real exports are audited. Sales use the signed extension amount (`ExtensionAmt`), including credits; the app doesn't recompute it from quantity and unit price.

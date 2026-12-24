@@ -1,0 +1,76 @@
+{{template "header" .}}
+<p class="back"><a href="/">← All invoices</a></p>
+<h1>{{.Customer.BillToName}}</h1>
+<p class="muted">Customer {{.Customer.CustomerNo}}</p>
+
+<form class="panel filters" method="get" action="/customers/{{pathEscape .Customer.CustomerNo}}">
+  <label class="wide" for="address">Ship-to address
+    <select id="address" name="address">
+      <option value="">All ship-to addresses</option>
+      {{range .Addresses}}
+      <option value="{{.AddressID}}"{{if eq .AddressID $.ActiveAddress.AddressID}} selected{{end}}>{{.ShipToName}} — {{template "address" .}}</option>
+      {{end}}
+    </select>
+  </label>
+  {{template "date-fields" .Dates}}
+  <div class="form-actions wide">
+    <button type="submit">Apply filters</button>
+    <a href="/customers/{{pathEscape .Customer.CustomerNo}}{{if .ActiveAddress.AddressID}}?address={{.ActiveAddress.AddressID}}{{end}}">Clear dates</a>
+  </div>
+  <p class="filter-note muted wide"><strong>Showing:</strong>
+    {{if .ActiveAddress.AddressID}}{{.ActiveAddress.ShipToName}} — {{template "address" .ActiveAddress}}{{else}}All ship-to addresses{{end}}
+  </p>
+</form>
+
+<h2>Invoice history</h2>
+<div class="summary">
+  <p>Latest invoice <strong>{{if .Invoices}}{{with index .Invoices 0}}<time datetime="{{.InvoiceDate}}">{{.InvoiceDate}}</time>{{end}}{{else}}—{{end}}</strong></p>
+  <p>Total sales <strong>{{money .SalesTotal}}</strong></p>
+</div>
+{{if .Invoices}}
+<div class="table-frame" tabindex="0" role="region" aria-label="Customer invoice history">
+  <table>
+    <thead>
+      <tr><th scope="col">Invoice date</th><th scope="col">Invoice no.</th><th scope="col">Ship to</th><th scope="col" class="number">Invoice total</th></tr>
+    </thead>
+    <tbody>
+      {{range .Invoices}}
+      <tr>
+        <td class="nowrap"><time datetime="{{.InvoiceDate}}">{{.InvoiceDate}}</time></td>
+        <td><a href="/invoices/{{pathEscape .InvoiceNo}}">{{.InvoiceNo}}</a></td>
+        <td>{{.ShipToName}}<br><small>{{template "address" .}}</small></td>
+        <td class="number">{{money .InvoiceTotal}}</td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+</div>
+{{else}}
+<p class="panel">No invoices match the selected dates and ship-to address.</p>
+{{end}}
+
+<h2>Item history</h2>
+{{if .Items}}
+<div class="table-frame" tabindex="0" role="region" aria-label="Customer item history">
+  <table>
+    <thead>
+      <tr>
+        <th scope="col">Invoice date</th><th scope="col">Item code (SKU)</th><th scope="col">Description</th>
+        <th scope="col" class="number">Quantity shipped</th><th scope="col">Invoice no.</th>
+      </tr>
+    </thead>
+    <tbody>
+      {{range .Items}}
+      <tr>
+        <td class="nowrap"><time datetime="{{.InvoiceDate}}">{{.InvoiceDate}}</time></td>
+        <td>{{.ItemCode}}</td><td>{{.ItemCodeDesc}}</td><td class="number">{{quantity .QuantityShipped}}</td>
+        <td><a href="/invoices/{{pathEscape .InvoiceNo}}">{{.InvoiceNo}}</a></td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+</div>
+{{else}}
+<p class="panel">No items match the selected dates and ship-to address.</p>
+{{end}}
+{{template "footer"}}

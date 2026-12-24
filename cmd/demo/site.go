@@ -1,0 +1,312 @@
+package main
+
+import (
+	"bytes"
+	"database/sql"
+	"embed"
+	"errors"
+	"fmt"
+	"html/template"
+	"log"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Fepozopo/bsc-sales/internal/salesdb"
+)
+
+//go:embed templates/*.html style.css
+var assets embed.FS
+
+var templates = template.Must(template.New("").Funcs(template.FuncMap{
+	"money":      money,
+	"pathEscape": url.PathEscape,
+	"quantity":   quantity,
+}).ParseFS(assets, "templates/*.html"))
+
+// site serves the synthetic invoice explorer using the generated SQLite queries.
+type site struct {
+	queries *salesdb.Queries
+}
+
+// invoiceListPage holds invoice results for the explorer or a single salesperson.
+type invoiceListPage struct {
+	Title       string
+	Filters     salesdb.ListInvoicesParams
+	Salesperson salesdb.Salesperson
+	Invoices    []salesdb.ListInvoicesRow
+	SalesTotal  int64
+}
+
+// invoicePage holds the complete invoice independent of any list filters.
+type invoicePage struct {
+	Title   string
+	Invoice salesdb.GetInvoiceRow
+	Lines   []salesdb.ListInvoiceLinesRow
+	Total   int64
+}
+
+// dateRange holds optional, inclusive invoice dates in YYYY-MM-DD format.
+type dateRange struct {
+	DateFrom string
+	DateTo   string
+}
+
+// customerPage holds one customer's filters, matching histories, and sales total.
+type customerPage struct {
+	Title         string
+	Customer      salesdb.GetCustomerRow
+	Addresses     []salesdb.ListCustomerAddressesRow
+	ActiveAddress salesdb.ListCustomerAddressesRow
+	Dates         dateRange
+	Invoices      []salesdb.ListCustomerInvoicesRow
+	Items         []salesdb.ListCustomerItemsRow
+	SalesTotal    int64
+}
+
+// inactiveCustomersPage holds the cutoff date and customers with no newer invoices.
+type inactiveCustomersPage struct {
+	Title     string
+	Cutoff    string
+	Customers []salesdb.ListInactiveCustomersRow
+}
+
+// newSite builds the HTTP handler for the demo database queries.
+func newSite(queries *salesdb.Queries) http.Handler {
+	s := site{queries: queries}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /{$}", s.listInvoices)
+	mux.HandleFunc("GET /invoices/{invoice}", s.invoice)
+	mux.HandleFunc("GET /salespeople/{salesperson}", s.salesperson)
+	mux.HandleFunc("GET /customers/{customer}", s.customer)
+	mux.HandleFunc("GET /inactive-customers", s.inactiveCustomers)
+	mux.HandleFunc("GET /style.css", func(w http.ResponseWriter, r *http.Request) {
+		http.ServeFileFS(w, r, assets, "style.css")
+	})
+	return mux
+}
+
+// listInvoices validates the explorer filters and renders the matching invoices.
+func (s site) listInvoices(w http.ResponseWriter, r *http.Request) {
+	values := r.URL.Query()
+	dates, err := parseDateRange(values)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	filters := salesdb.ListInvoicesParams{
+		Search:      strings.TrimSpace(values.Get("q")),
+		DateFrom:    dates.DateFrom,
+		DateTo:      dates.DateTo,
+		Salesperson: strings.TrimSpace(values.Get("salesperson")),
+		Sku:         strings.TrimSpace(values.Get("sku")),
+	}
+	s.showInvoices(w, r, invoiceListPage{Title: "Invoices", Filters: filters})
+}
+
+// parseDateRange validates the optional from and to query parameters for invoice filters.
+func parseDateRange(values url.Values) (dateRange, error) {
+	dates := dateRange{DateFrom: values.Get("from"), DateTo: values.Get("to")}
+	for _, date := range []string{dates.DateFrom, dates.DateTo} {
+		if date != "" {
+			if _, err := time.Parse(time.DateOnly, date); err != nil {
+				return dateRange{}, errors.New("enter dates in YYYY-MM-DD format")
+			}
+		}
+	}
+	if dates.DateFrom != "" && dates.DateTo != "" && dates.DateFrom > dates.DateTo {
+		return dateRange{}, errors.New("the start date must be on or before the end date")
+	}
+	return dates, nil
+}
+
+// salesperson shows the invoice history for the exact salesperson number and optional dates.
+func (s site) salesperson(w http.ResponseWriter, r *http.Request) {
+	rep, err := s.queries.GetSalesperson(r.Context(), r.PathValue("salesperson"))
+	if errors.Is(err, sql.ErrNoRows) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	dates, err := parseDateRange(r.URL.Query())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	s.showInvoices(w, r, invoiceListPage{
+		Title: rep.Name, Salesperson: rep,
+		Filters: salesdb.ListInvoicesParams{
+			SalespersonNo: rep.SalespersonNo, DateFrom: dates.DateFrom, DateTo: dates.DateTo,
+		},
+	})
+}
+
+// showInvoices fills the page with matching invoices and sums their reported extensions.
+func (s site) showInvoices(w http.ResponseWriter, r *http.Request, page invoiceListPage) {
+	invoices, err := s.queries.ListInvoices(r.Context(), page.Filters)
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	page.Invoices = invoices
+	for _, invoice := range invoices {
+		page.SalesTotal += invoice.SalesAmount
+	}
+	render(w, "invoices.html", page)
+}
+
+// inactiveCustomers lists each customer whose most recent invoice meets the cutoff.
+func (s site) inactiveCustomers(w http.ResponseWriter, r *http.Request) {
+	cutoff := r.URL.Query().Get("cutoff")
+	if cutoff == "" {
+		today := time.Now()
+		lastYear := today.AddDate(-1, 0, 0)
+		// Use February 28 when February 29 has no counterpart last year.
+		if lastYear.Month() != today.Month() {
+			lastYear = lastYear.AddDate(0, 0, -1)
+		}
+		cutoff = lastYear.Format(time.DateOnly)
+	} else if _, err := time.Parse(time.DateOnly, cutoff); err != nil {
+		http.Error(w, "Enter a cutoff date in YYYY-MM-DD format.", http.StatusBadRequest)
+		return
+	}
+	customers, err := s.queries.ListInactiveCustomers(r.Context(), cutoff)
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	render(w, "inactive-customers.html", inactiveCustomersPage{
+		Title: "Inactive customers", Cutoff: cutoff, Customers: customers,
+	})
+}
+
+// invoice loads the requested invoice and every line for its exact text identifier.
+func (s site) invoice(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	invoice, err := s.queries.GetInvoice(ctx, r.PathValue("invoice"))
+	if errors.Is(err, sql.ErrNoRows) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	lines, err := s.queries.ListInvoiceLines(ctx, invoice.OrderID)
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	var total int64
+	for _, line := range lines {
+		total += line.ExtensionAmount
+	}
+	render(w, "invoice.html", invoicePage{
+		Title: "Invoice " + invoice.InvoiceNo, Invoice: invoice, Lines: lines, Total: total,
+	})
+}
+
+// customer renders invoice and item history and totals for a customer, optionally scoped by address and dates.
+func (s site) customer(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	customerNo := r.PathValue("customer")
+	customer, err := s.queries.GetCustomer(ctx, customerNo)
+	if errors.Is(err, sql.ErrNoRows) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	values := r.URL.Query()
+	dates, err := parseDateRange(values)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	addresses, err := s.queries.ListCustomerAddresses(ctx, customerNo)
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	var active salesdb.ListCustomerAddressesRow
+	if selection := values.Get("address"); selection != "" {
+		for _, address := range addresses {
+			if strconv.FormatInt(address.AddressID, 10) == selection {
+				active = address
+				break
+			}
+		}
+		if active.AddressID == 0 {
+			http.NotFound(w, r)
+			return
+		}
+	}
+
+	invoices, err := s.queries.ListCustomerInvoices(ctx, salesdb.ListCustomerInvoicesParams{
+		CustomerNo: customerNo, AddressID: active.AddressID, DateFrom: dates.DateFrom, DateTo: dates.DateTo,
+	})
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	items, err := s.queries.ListCustomerItems(ctx, salesdb.ListCustomerItemsParams{
+		CustomerNo: customerNo, AddressID: active.AddressID, DateFrom: dates.DateFrom, DateTo: dates.DateTo,
+	})
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	var total int64
+	for _, invoice := range invoices {
+		total += invoice.InvoiceTotal
+	}
+	render(w, "customer.html", customerPage{
+		Title: customer.BillToName, Customer: customer, Addresses: addresses, ActiveAddress: active,
+		Dates: dates, Invoices: invoices, Items: items, SalesTotal: total,
+	})
+}
+
+// render buffers an HTML page so template errors can return a clean HTTP 500.
+func render(w http.ResponseWriter, name string, data any) {
+	var body bytes.Buffer
+	if err := templates.ExecuteTemplate(&body, name, data); err != nil {
+		serverError(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	body.WriteTo(w)
+}
+
+// serverError logs internal errors and serves a short, generic response.
+func serverError(w http.ResponseWriter, err error) {
+	log.Printf("serve demo: %v", err)
+	http.Error(w, "Unable to load this page.", http.StatusInternalServerError)
+}
+
+// money formats signed demo USD cents without using floating point.
+func money(cents int64) string {
+	if cents < 0 {
+		return fmt.Sprintf("-$%d.%02d", -(cents / 100), -(cents % 100))
+	}
+	return fmt.Sprintf("$%d.%02d", cents/100, cents%100)
+}
+
+// quantity formats signed demo thousandths without trailing zeros.
+func quantity(thousandths int64) string {
+	sign := ""
+	whole, fraction := thousandths/1000, thousandths%1000
+	if thousandths < 0 {
+		sign, whole, fraction = "-", -whole, -fraction
+	}
+	if fraction == 0 {
+		return fmt.Sprintf("%s%d", sign, whole)
+	}
+	return strings.TrimRight(fmt.Sprintf("%s%d.%03d", sign, whole, fraction), "0")
+}
