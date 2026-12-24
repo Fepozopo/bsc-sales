@@ -17,7 +17,7 @@ import (
 	"github.com/Fepozopo/bsc-sales/internal/salesdb"
 )
 
-//go:embed templates/*.html style.css
+//go:embed templates/*.html style.css mapdata/us.json
 var assets embed.FS
 
 var templates = template.Must(template.New("").Funcs(template.FuncMap{
@@ -82,6 +82,7 @@ func newSite(queries *salesdb.Queries) http.Handler {
 	mux.HandleFunc("GET /salespeople/{salesperson}", s.salesperson)
 	mux.HandleFunc("GET /customers/{customer}", s.customer)
 	mux.HandleFunc("GET /inactive-customers", s.inactiveCustomers)
+	mux.HandleFunc("GET /sales-map", s.salesMap)
 	mux.HandleFunc("GET /style.css", func(w http.ResponseWriter, r *http.Request) {
 		http.ServeFileFS(w, r, assets, "style.css")
 	})

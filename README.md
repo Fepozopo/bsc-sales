@@ -22,6 +22,20 @@ Open [http://127.0.0.1:8080](http://127.0.0.1:8080). Press Ctrl+C to stop. Each 
 4. Search for `no-such-customer` to see the empty state, then click **Clear all filters and search** to restore the full list.
 5. Open **Inactive customers**. The cutoff defaults to one year ago; change it to see customers whose latest invoice was on or before a different date. Try `2026-05-14` to see Blue Finch Supply and Juniper Paper Co. Click either customer to open their history.
 6. Click **Morgan Chen** on the invoice list or an invoice detail page to see all of Morgan's invoices, newest first. Apply `2026-05-18` through `2026-05-22` to see two invoices and **$60.00** in sales after the credit. On both history pages, dates are inclusive and either date can be left blank.
+7. Open **Sales map**. The national panel shows **8 invoices** and **$335.00** in net sales, including **1 off-map invoice**. Click **Oregon** for **4 invoices** across two ZIPs, then click Portland's larger circle (or **97201** in the ZIP list) for **3 invoices** and **$193.00**. The breadcrumb keeps salesperson and date filters as you move back up.
+
+## Demo map data
+
+The map runs locally without any external browser requests. State outlines come from [U.S. Atlas v3.0.1](https://github.com/topojson/us-atlas/tree/v3.0.1), which redistributes 2017 Census cartographic boundaries. The [license](cmd/demo/mapdata/LICENSE-us-atlas) is included. ZIP points are approximate locations for the demo fixtures and are not a production ZIP database.
+
+To regenerate the checked-in SVG paths and points from the same sources, use Node.js and npm:
+
+```sh
+work="$(mktemp -d)"
+npm install --prefix "$work" d3-geo@3.1.1 topojson-client@3.1.0 us-atlas@3.0.1
+cp cmd/demo/mapdata/generate.mjs "$work/"
+node "$work/generate.mjs" "$work/node_modules/us-atlas/states-10m.json" > cmd/demo/mapdata/us.json
+```
 
 ## Development checks
 

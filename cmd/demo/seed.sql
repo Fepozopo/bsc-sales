@@ -5,9 +5,11 @@ INSERT INTO salespeople (salesperson_no, name) VALUES
 
 INSERT INTO ship_to_addresses (address_id, address1, address2, city, state, zip, country) VALUES
     (1, '100 Sample Avenue', 'Suite 100', 'Portland', 'OR', '97201', 'US'),
-    (2, '100 Sample Avenue', 'Suite 200', 'Portland', 'OR', '97201', 'US'),
+    (2, '100 Sample Avenue', 'Suite 200', 'Portland', 'OR', '97201-1200', 'US'),
     (3, '20 Example Lane', '', 'Boise', 'ID', '83702', 'US'),
-    (4, '5 Demo Way', '', 'Burlington', 'VT', '05401', 'US');
+    (4, '5 Demo Way', '', 'Burlington', 'VT', '05401', 'US'),
+    (5, '11 Sample Court', '', 'Eugene', 'OR', '97401', 'US'),
+    (6, '30 Example Way', '', 'Portland', 'OR', '97201', '');
 
 INSERT INTO orders (order_id, invoice_no, invoice_date, customer_no, bill_to_name, salesperson_no,
                     ship_to_address_id, ship_to_name) VALUES
@@ -16,7 +18,9 @@ INSERT INTO orders (order_id, invoice_no, invoice_date, customer_no, bill_to_nam
     (3, '000103', '2026-05-14', '00042', 'Juniper Paper Co.', '012', 2, 'Juniper Receiving'),
     (4, '000104', '2026-05-18', '00057', 'Larkspur Books', '012', 3, 'Larkspur Stockroom'),
     (5, '000105', '2026-05-22', '00057', 'Larkspur Books', '012', 3, 'Larkspur Stockroom'),
-    (6, '000106', '2024-10-18', '00063', 'Blue Finch Supply', '024', 4, 'Blue Finch Receiving');
+    (6, '000106', '2024-10-18', '00063', 'Blue Finch Supply', '024', 4, 'Blue Finch Receiving'),
+    (7, '000107', '2026-06-01', '00071', 'Foxglove Gifts', '024', 5, 'Foxglove Stockroom'),
+    (8, '000108', '2026-06-02', '00071', 'Foxglove Gifts', '024', 6, 'Foxglove Outlet');
 
 -- Columns mirror ItemCode, ItemCodeDesc and ExtensionAmt. The first line has
 -- a discount, so its $30 extension deliberately differs from quantity × price.
@@ -28,4 +32,6 @@ INSERT INTO order_lines (order_id, item_code, item_code_desc, quantity_shipped, 
     (3, 'TAG-04', 'Kraft gift tag', 10000, 150, 1500),
     (4, 'PAD-01', 'Pocket notepad', 4000, 2000, 8000),
     (5, 'PAD-01', 'Pocket notepad', -1000, 2000, -2000),
-    (6, 'RUL-05', 'Desk ruler', 5000, 900, 4500);
+    (6, 'RUL-05', 'Desk ruler', 5000, 900, 4500),
+    (7, 'CARD-06', 'Blank greeting card', 5000, 500, 2500),
+    (8, 'CARD-06', 'Blank greeting card', 3000, 400, 1200);

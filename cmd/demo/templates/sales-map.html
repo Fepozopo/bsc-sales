@@ -1,0 +1,119 @@
+{{template "header" .}}
+<h1>Sales map</h1>
+<p class="muted">Explore sales by ship-to ZIP. Larger circles represent more invoices.</p>
+
+<form class="panel filters" method="get" action="/sales-map">
+  {{if .State.Code}}<input type="hidden" name="state" value="{{.State.Code}}">{{end}}
+  {{if .ZIP.ZIP}}<input type="hidden" name="zip" value="{{.ZIP.ZIP}}">{{end}}
+  {{template "date-fields" .Dates}}
+  <label class="wide">Salesperson
+    <input name="salesperson" value="{{.Salesperson}}" placeholder="Partial name or exact salesperson no.">
+  </label>
+  <div class="form-actions wide">
+    <button type="submit">Apply filters</button>
+    <a href="{{.ClearURL}}">Clear filters</a>
+  </div>
+</form>
+
+<nav class="map-breadcrumb" aria-label="Map location">
+  <ol>
+    {{if .State.Code}}
+    <li><a href="{{.USURL}}">U.S.</a></li>
+    {{if .ZIP.ZIP}}
+    <li><a href="{{.StateURL}}">{{.State.Name}}</a></li>
+    <li aria-current="location">ZIP {{.ZIP.ZIP}}</li>
+    {{else}}
+    <li aria-current="location">{{.State.Name}}</li>
+    {{end}}
+    {{else}}
+    <li aria-current="location">U.S.</li>
+    {{end}}
+  </ol>
+</nav>
+
+<div class="map-layout">
+  <figure class="panel map-figure">
+    <svg class="sales-map" viewBox="{{.ViewBox}}" role="group" aria-label="Ship-to sales map">
+      {{range .States}}
+      <a href="{{.URL}}" aria-label="View {{.Name}}" class="map-state{{if .Selected}} selected{{end}}">
+        <title>{{.Name}}</title>
+        <path d="{{.Path}}" vector-effect="non-scaling-stroke"></path>
+      </a>
+      {{end}}
+      {{range .ZIPs}}
+      <a href="{{if $.State.Code}}{{.ZIPURL}}{{else}}{{.StateURL}}{{end}}"
+         {{if not $.State.Code}}tabindex="-1"{{end}}
+         aria-label="{{if $.State.Code}}View ZIP {{.ZIP}}{{else}}Zoom to {{.State}}{{end}}: {{.InvoiceCount}} {{if eq .InvoiceCount 1}}invoice{{else}}invoices{{end}}"
+         class="map-zip{{if .Selected}} selected{{end}}">
+        <title>{{.City}} {{.ZIP}}: {{.InvoiceCount}} {{if eq .InvoiceCount 1}}invoice{{else}}invoices{{end}}, {{money .NetSales}} net sales</title>
+        <circle cx="{{.X}}" cy="{{.Y}}" r="{{.HitRadius}}" fill="transparent"></circle>
+        <circle class="map-dot" cx="{{.X}}" cy="{{.Y}}" r="{{.Radius}}" vector-effect="non-scaling-stroke"></circle>
+      </a>
+      {{end}}
+    </svg>
+    <figcaption class="muted">
+      {{if .State.Code}}Select a circle or a ZIP in the panel to see its invoices.{{else}}Select a state to zoom in, or choose a ZIP in the panel.{{end}}
+      <br><strong>{{.OffMapCount}}</strong> {{if eq .OffMapCount 1}}filtered invoice is{{else}}filtered invoices are{{end}} off the map.
+      {{if .State.Code}}This count covers the full filtered report.{{else}}National totals include these invoices.{{end}}
+    </figcaption>
+  </figure>
+
+  <section class="panel map-report" aria-labelledby="map-report-title">
+    <h2 id="map-report-title">
+      {{if .ZIP.ZIP}}ZIP {{.ZIP.ZIP}} · {{.ZIP.City}}, {{.ZIP.State}}{{else if .State.Code}}{{.State.Name}}{{else}}All filtered invoices{{end}}
+    </h2>
+    <dl class="map-metrics">
+      <div><dt>Invoice count</dt><dd>{{len .Invoices}}</dd></div>
+      <div><dt>Net sales</dt><dd>{{money .NetSales}}</dd></div>
+    </dl>
+
+    {{if not .ZIP.ZIP}}
+    <h3>Mapped ZIPs</h3>
+    {{if .ZIPs}}
+    <div class="table-frame" tabindex="0" role="region" aria-label="Mapped ZIPs">
+      <table>
+        <thead><tr><th scope="col">ZIP</th><th scope="col" class="number">Invoices</th><th scope="col" class="number">Net sales</th></tr></thead>
+        <tbody>
+          {{range .ZIPs}}
+          <tr>
+            <td><a href="{{.ZIPURL}}">{{.ZIP}}</a> <small>{{.City}}, {{.State}}</small></td>
+            <td class="number">{{.InvoiceCount}}</td>
+            <td class="number">{{money .NetSales}}</td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+    {{else}}
+    <p class="muted">No mapped ZIPs match this selection.</p>
+    {{end}}
+    {{end}}
+
+    <h3>Matching invoices</h3>
+    {{if .Invoices}}
+    <div class="table-frame" tabindex="0" role="region" aria-label="Matching invoices">
+      <table>
+        <thead><tr><th scope="col">Invoice</th><th scope="col">Customer</th><th scope="col" class="number">Net sales</th></tr></thead>
+        <tbody>
+          {{range .Invoices}}
+          <tr>
+            <td>
+              <a href="/invoices/{{pathEscape .InvoiceNo}}">{{.InvoiceNo}}</a>
+              <br><small><time datetime="{{.InvoiceDate}}">{{.InvoiceDate}}</time></small>
+            </td>
+            <td>
+              <a href="/customers/{{pathEscape .CustomerNo}}">{{.BillToName}}</a>
+              {{if not .Mapped}}<br><small>Off map</small>{{end}}
+            </td>
+            <td class="number">{{money .SalesAmount}}</td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+    {{else}}
+    <p class="muted">No invoices match this selection.</p>
+    {{end}}
+  </section>
+</div>
+{{template "footer"}}

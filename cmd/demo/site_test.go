@@ -19,7 +19,7 @@ func TestInvoiceExplorer(t *testing.T) {
 		numbers []string
 		total   string
 	}{
-		{"one row per invoice", "/", []string{"000105", "000104", "000103", "000102", "000101", "000106"}, "$298.00"},
+		{"one row per invoice", "/", []string{"000108", "000107", "000105", "000104", "000103", "000102", "000101", "000106"}, "$335.00"},
 		{"partial bill-to name", "/?q=nIPeR", []string{"000103", "000102", "000101"}, "$193.00"},
 		{"exact customer number", "/?q=00042", []string{"000103", "000102", "000101"}, "$193.00"},
 		{"exact invoice number", "/?q=000101", []string{"000101"}, "$100.00"},

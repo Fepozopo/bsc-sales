@@ -72,8 +72,37 @@ table small { white-space: nowrap; }
 .nowrap { white-space: nowrap; }
 tfoot td { font-weight: 750; }
 
+.map-breadcrumb ol {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .6rem;
+  list-style: none;
+  margin: 1rem 0 .7rem;
+  padding: 0;
+}
+.map-breadcrumb li + li::before { content: "/"; margin-right: .6rem; color: var(--muted); }
+.map-layout { display: grid; grid-template-columns: 3fr 2fr; align-items: start; gap: 1rem; }
+.map-layout > * { min-width: 0; }
+.map-figure { margin: 0; }
+.sales-map { display: block; width: 100%; height: auto; background: #eff6f8; border-radius: .35rem; }
+.map-figure figcaption { margin-top: .65rem; font-size: .9rem; }
+.map-state path { fill: #dfebe9; stroke: #718d93; stroke-width: 1; }
+.map-state.selected path { fill: #c9e3dd; stroke: var(--accent); stroke-width: 1.5; }
+.map-state:hover path, .map-state:focus-visible path { fill: #a9d1c9; stroke: var(--ink); stroke-width: 1.5; }
+.map-dot { fill: #0c756b; fill-opacity: .82; stroke: #fff; stroke-width: 1; }
+.map-zip.selected .map-dot, .map-zip:hover .map-dot, .map-zip:focus-visible .map-dot {
+  fill-opacity: 1;
+  stroke: var(--ink);
+  stroke-width: 2;
+}
+.map-report h2 { margin-top: 0; }
+.map-report h3 { margin: 1rem 0 .45rem; font-size: 1rem; }
+.map-metrics { display: flex; flex-wrap: wrap; gap: .5rem 2rem; margin: .75rem 0 0; }
+.map-metrics dd { color: var(--accent); font-size: 1.3rem; font-weight: 750; }
+
 @media (max-width: 54rem) {
   .filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .map-layout { grid-template-columns: 1fr; }
 }
 
 @media (max-width: 34rem) {
