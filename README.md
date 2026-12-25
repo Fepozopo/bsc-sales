@@ -55,17 +55,21 @@ SQLite stores quantities in thousandths of a unit, unit prices in millionths of 
 
 ## Dry-run an ERP export
 
-Pass the original data-only `.xlsx` workbooks together as one batch. The command streams their sheets, infers the alternating label/value mapping, calculates full invoice totals, and outputs a JSON report. It creates and removes its own private SQLite staging database; it never opens the demo or reporting database.
+Pass the original data-only `.xlsx` workbooks, starting with the revised 2021 export. The command streams their sheets, infers the alternating label/value mapping, calculates full invoice totals, and outputs a JSON report. It creates and removes its own private SQLite staging database.
 
 ```sh
-go run ./cmd/import-dry-run data_exports/InvoiceDeail_CUSTOM-2020.xlsx
+go run ./cmd/import-dry-run data_exports/InvoiceDeail_CUSTOM-2021.xlsx
 ```
 
-For the current set of annual exports, run them as one batch with `go run ./cmd/import-dry-run data_exports/InvoiceDeail_CUSTOM-*.xlsx`. The files currently need ERP reconciliation before the full batch can pass; see `PLAN.md`.
+Audit one annual batch at a time. Use a workbook baseline or a migrated private database containing prior batches to check overlaps and resolve apply-to references across years.
 
 For an overlap check, pass one or more `-baseline existing.xlsx` options before the incoming paths. The baseline is a separate set of workbooks representing already-known invoices; without it, all valid invoices count as new. For a reviewed incoming mapping override, use `-map ItemCode=46` (one-based value column) before the paths. The report shows the effective mapping per sheet. Invalid input or a conflicting invoice blocks the batch; the compiled command exits 1 for a blocked batch and 2 for an operational error.
 
-Defaults are three decimal places for quantity, six for unit price, and two for `ExtensionAmt`. Change them for a standalone workbook audit with `-quantity-scale`, `-price-scale`, or `-amount-scale`; the tool rejects values it cannot represent exactly. A negative invoice total is a credit, and a zero total is a purchase. Blank sales sources are accepted and counted separately; all lines of each invoice must agree on the sales source. If the system temp volume is small, use `-temp-dir` with a private directory on a volume with room for unpacked worksheet XML and SQLite staging.
+Defaults are three decimal places for quantity, six for unit price, and two for `ExtensionAmt`. Change them for a standalone workbook audit with `-quantity-scale`, `-price-scale`, or `-amount-scale`; the tool rejects values it cannot represent exactly. If the system temp volume is small, use `-temp-dir` with a private directory on a volume with room for unpacked worksheet XML and SQLite staging.
+
+Revised exports use `InvoiceType` plus `InvoiceNo` as the document key. `IN` and `CM` determine invoice and credit classification independently of the amount. Debit memos (`DM`) and adjustments (`AD`) contribute their signed amounts to net sales and do not reset purchase inactivity. Unknown types are counted separately and stored without reporting access. The original format without `InvoiceType` still uses the full-total sign fallback; an overlap between legacy and revised numbering requires review. A populated bill-to snapshot replaces an entirely blank one on the same revised document, with every item line retained. Competing populated bill-to snapshots or conflicting line sources block the batch.
+
+Apply-to references match typed invoices in the same A/R division and customer. The `linkage` report distinguishes inherited sources, cross-source pairs, unmatched credits, references requiring review, unmapped types, and earlier stored credits newly linked by the batch.
 
 ## Commit to a private test database
 
@@ -75,7 +79,11 @@ Create a new test database outside the served app and repository, with the same 
 work="$(mktemp -d)"
 (umask 077; touch "$work/history.sqlite")
 goose -dir db/migrations -env=none sqlite3 "$work/history.sqlite" up
-go run ./cmd/import-dry-run -database "$work/history.sqlite" -commit data_exports/InvoiceDeail_CUSTOM-2020.xlsx
+go run ./cmd/import-dry-run -database "$work/history.sqlite" -commit data_exports/InvoiceDeail_CUSTOM-2021.xlsx
 ```
 
-The command prints the preview and waits for the exact word `commit`. It reuses the validated staging data, acquires SQLite's write lock, and checks for conflicts again. It skips unchanged invoices and commits new invoices, signed totals, lines, and the audit entry together. Use `-database` without `-commit` to compare read-only. A database target uses the schema's fixed 3/6/2 scales and cannot be combined with `-baseline`. Keep the test database private and separate from the synthetic demo.
+The command prints the preview and waits for the exact word `commit`. It reuses the validated staging data, acquires SQLite's write lock, and checks for conflicts again. It skips unchanged documents and atomically commits new documents, signed totals, lines, verified links, source scopes, and the audit entry. Rechecking links also lets a credit inherit a newly imported invoice's source.
+
+The importer preserves the original source and stores the effective source separately. `order_sales_sources` contains the reporting scopes for each document: `''` represents **(Blank)**, and no row means the document is held for review. For verified cross-source pairs, both source codes have access to both documents. Reporting must check this relation with `EXISTS` or an equivalent deduplicated scope so documents count once. The synthetic demo does not implement account-based reporting permissions.
+
+Use `-database` without `-commit` to compare read-only. A database target uses the schema's fixed 3/6/2 scales and cannot be combined with `-baseline`. Keep the test database private and separate from the synthetic demo.

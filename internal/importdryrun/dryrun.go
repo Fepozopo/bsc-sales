@@ -66,6 +66,7 @@ type Report struct {
 	Issues     []Issue        `json:"issues,omitempty"`
 	Comparison *Comparison    `json:"comparison,omitempty"`
 	History    *History       `json:"history,omitempty"`
+	Linkage    *Linkage       `json:"linkage,omitempty"`
 	Committed  bool           `json:"committed,omitempty"`
 }
 
@@ -148,6 +149,9 @@ func Run(ctx context.Context, paths []string, options Options) (report Report, e
 		err = loadTarget(ctx, options.Target, dbPath, &report, started)
 	} else {
 		report.Comparison, err = compare(ctx, dbPath)
+		if err == nil && !report.Blocked() {
+			report.Linkage, err = previewLinkage(ctx, db, workbookDocuments)
+		}
 	}
 	return report, err
 }

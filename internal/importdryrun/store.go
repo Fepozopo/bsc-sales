@@ -33,8 +33,15 @@ func loadTarget(ctx context.Context, target Target, stagePath string, report *Re
 	if err != nil {
 		return err
 	}
-	report.Comparison, err = compareTarget(ctx, db)
-	if closeErr := db.Close(); err != nil || closeErr != nil {
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return errors.Join(err, db.Close())
+	}
+	report.Comparison, err = compareTarget(ctx, tx)
+	if err == nil && !report.Blocked() {
+		report.Linkage, err = previewLinkage(ctx, tx, targetDocuments)
+	}
+	if closeErr := errors.Join(tx.Rollback(), db.Close()); err != nil || closeErr != nil {
 		return errors.Join(err, closeErr)
 	}
 	if report.Blocked() || target.Confirm == nil || !target.Confirm(*report) {
@@ -73,9 +80,8 @@ func openTarget(ctx context.Context, filename, staging string, write bool) (*sql
 	return db, nil
 }
 
-// attachStage projects validated tuples into typed SQLite columns for both
-// comparison and insertion. Tuple positions follow fields.go; batch 1 is incoming.
-// All views are local to this database connection.
+// attachStage exposes the validated incoming documents and lines through
+// connection-local views for comparison and insertion.
 func attachStage(ctx context.Context, db *sql.DB, filename string) error {
 	path, err := filepath.Abs(filename)
 	if err != nil {
@@ -87,23 +93,10 @@ func attachStage(ctx context.Context, db *sql.DB, filename string) error {
 	}
 	_, err = db.ExecContext(ctx, `
 		CREATE TEMP VIEW incoming_orders AS
-		SELECT number AS invoice_no, total AS invoice_total,
-		       CASE WHEN total < 0 THEN 'credit' ELSE 'purchase' END AS document_type,
-		       header ->> 0 AS division_no, header ->> 1 AS sales_source,
-		       header ->> 3 AS invoice_date, header ->> 4 AS customer_no,
-		       header ->> 5 AS salesperson_no, header ->> 6 AS bill_to_name,
-		       header ->> 7 AS bill_to_address1, header ->> 8 AS bill_to_address2,
-		       header ->> 9 AS bill_to_address3, header ->> 10 AS bill_to_city,
-		       header ->> 11 AS bill_to_state, header ->> 12 AS bill_to_zip,
-		       header ->> 13 AS bill_to_country, header ->> 14 AS ship_to_name,
-		       header ->> 15 AS address1, header ->> 16 AS address2, header ->> 17 AS address3,
-		       header ->> 18 AS city, header ->> 19 AS state, header ->> 20 AS zip,
-		       header ->> 21 AS country
-		FROM staged.invoices
-		WHERE batch = 1;
+		SELECT * FROM staged.staged_documents WHERE batch = 1;
 
 		CREATE TEMP VIEW incoming_lines AS
-		SELECT number AS invoice_no, line ->> 0 AS item_code, line ->> 1 AS item_code_desc,
+		SELECT document_key, line ->> 0 AS item_code, line ->> 1 AS item_code_desc,
 		       CAST(line ->> 2 AS INTEGER) AS quantity_shipped,
 		       CAST(line ->> 3 AS INTEGER) AS unit_price, extension AS extension_amount
 		FROM staged.lines
@@ -123,45 +116,58 @@ func compareTarget(ctx context.Context, db targetQueryer) (*Comparison, error) {
 	var c Comparison
 	err := db.QueryRowContext(ctx, `
 		WITH overlap AS MATERIALIZED (
-			SELECT i.invoice_no, o.order_id,
+			SELECT i.document_key, o.order_id,
 			       (i.division_no, i.sales_source, i.invoice_date, i.customer_no,
 			        i.salesperson_no, i.bill_to_name, i.bill_to_address1, i.bill_to_address2,
 			        i.bill_to_address3, i.bill_to_city, i.bill_to_state, i.bill_to_zip, i.bill_to_country,
 			        i.ship_to_name, i.address1, i.address2, i.address3, i.city, i.state, i.zip, i.country,
-			        i.document_type, i.invoice_total)
+			        i.document_type, i.invoice_total, i.sales_order_no, i.apply_to_invoice_no)
 			       IS NOT
 			       (o.division_no, o.sales_source, o.invoice_date, o.customer_no,
 			        o.salesperson_no, o.bill_to_name, o.bill_to_address1, o.bill_to_address2,
 			        o.bill_to_address3, o.bill_to_city, o.bill_to_state, o.bill_to_zip, o.bill_to_country,
 			        o.ship_to_name, a.address1, a.address2, a.address3, a.city, a.state, a.zip, a.country,
-			        o.document_type, o.invoice_total) AS changed_header
+			        o.document_type, o.invoice_total, o.sales_order_no, o.apply_to_invoice_no) AS changed_header
 			FROM incoming_orders i
-			JOIN orders o ON o.invoice_no = i.invoice_no
+			JOIN orders o USING (invoice_no, erp_invoice_type)
 			JOIN ship_to_addresses a ON a.address_id = o.ship_to_address_id
 		), overlap_lines AS (
-			SELECT i.invoice_no, i.item_code, i.item_code_desc, i.quantity_shipped, i.unit_price,
+			SELECT i.document_key, i.item_code, i.item_code_desc, i.quantity_shipped, i.unit_price,
 			       i.extension_amount, 1 AS delta
-			FROM overlap o CROSS JOIN incoming_lines i ON i.invoice_no = o.invoice_no
+			FROM overlap o CROSS JOIN incoming_lines i ON i.document_key = o.document_key
 			UNION ALL
-			SELECT o.invoice_no, l.item_code, l.item_code_desc, l.quantity_shipped, l.unit_price,
+			SELECT o.document_key, l.item_code, l.item_code_desc, l.quantity_shipped, l.unit_price,
 			       l.extension_amount, -1 AS delta
 			FROM overlap o CROSS JOIN order_lines l ON l.order_id = o.order_id
 		), changed_lines AS (
-			SELECT invoice_no FROM overlap_lines
-			GROUP BY invoice_no, item_code, item_code_desc, quantity_shipped, unit_price, extension_amount
+			SELECT document_key FROM overlap_lines
+			GROUP BY document_key, item_code, item_code_desc, quantity_shipped, unit_price, extension_amount
 			HAVING SUM(delta) <> 0
+		), results AS (
+			SELECT i.*, CASE
+				-- A legacy row lacks type evidence; do not guess whether a revised
+				-- document with the same displayed number replaces it.
+				WHEN EXISTS (
+					SELECT 1 FROM orders old WHERE old.invoice_no = i.invoice_no
+					AND old.erp_invoice_type <> i.erp_invoice_type
+					AND (old.erp_invoice_type = '' OR i.erp_invoice_type = '')
+				) OR o.changed_header OR c.document_key IS NOT NULL THEN 'conflict'
+				WHEN o.order_id IS NULL THEN 'new'
+				ELSE 'unchanged'
+			END AS status
+			FROM incoming_orders i
+			LEFT JOIN overlap o USING (document_key)
+			LEFT JOIN (SELECT DISTINCT document_key FROM changed_lines) c USING (document_key)
 		)
-		SELECT COUNT(*) FILTER (WHERE o.order_id IS NULL),
-		       COUNT(*) FILTER (WHERE o.order_id IS NOT NULL AND NOT o.changed_header AND c.invoice_no IS NULL),
-		       COUNT(*) FILTER (WHERE o.changed_header OR c.invoice_no IS NOT NULL),
-		       COUNT(*) FILTER (WHERE i.document_type = 'credit'),
-		       COUNT(*) FILTER (WHERE i.document_type = 'purchase'),
-		       COUNT(*) FILTER (WHERE i.invoice_total = 0),
-		       COUNT(*) FILTER (WHERE i.sales_source = ''),
-		       COUNT(*) FILTER (WHERE i.country = '')
-		FROM incoming_orders i
-		LEFT JOIN overlap o USING (invoice_no)
-		LEFT JOIN (SELECT DISTINCT invoice_no FROM changed_lines) c USING (invoice_no)
+		SELECT COUNT(*) FILTER (WHERE status = 'new'),
+		       COUNT(*) FILTER (WHERE status = 'unchanged'),
+		       COUNT(*) FILTER (WHERE status = 'conflict'),
+		       COUNT(*) FILTER (WHERE document_type = 'credit'),
+		       COUNT(*) FILTER (WHERE document_type = 'purchase'),
+		       COUNT(*) FILTER (WHERE invoice_total = 0),
+		       COUNT(*) FILTER (WHERE sales_source = ''),
+		       COUNT(*) FILTER (WHERE country = '')
+		FROM results
 	`).Scan(&c.New, &c.Unchanged, &c.Conflicting, &c.Credits, &c.Purchases,
 		&c.ZeroTotal, &c.BlankSalesSource, &c.BlankShipToCountry)
 	if err != nil {
@@ -206,11 +212,19 @@ func writeInvoices(ctx context.Context, db *sql.DB, report *Report, audit batchA
 		return err
 	}
 	report.Comparison = c
+	report.Linkage = nil
 	if report.Blocked() {
 		return nil
 	}
+	report.Linkage, err = previewLinkage(ctx, tx, targetDocuments)
+	if err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, insertIncoming); err != nil {
 		return fmt.Errorf("insert invoice batch: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, storeLinkage); err != nil {
+		return fmt.Errorf("store credit links and sales-source permissions: %w", err)
 	}
 	if err := audit.record(ctx, tx, "committed", *c); err != nil {
 		return err
@@ -242,40 +256,45 @@ func (a batchAudit) record(ctx context.Context, db auditWriter, status string, c
 }
 
 const insertIncoming = `
-CREATE TEMP TABLE new_invoice_numbers (invoice_no TEXT PRIMARY KEY) STRICT, WITHOUT ROWID;
-INSERT INTO new_invoice_numbers
-SELECT i.invoice_no FROM incoming_orders i
-WHERE NOT EXISTS (SELECT 1 FROM orders o WHERE o.invoice_no = i.invoice_no);
+CREATE TEMP TABLE new_documents (document_key TEXT PRIMARY KEY) STRICT, WITHOUT ROWID;
+INSERT INTO new_documents
+SELECT i.document_key FROM incoming_orders i
+WHERE NOT EXISTS (
+	SELECT 1 FROM orders o WHERE (o.invoice_no, o.erp_invoice_type) = (i.invoice_no, i.erp_invoice_type)
+);
 
 INSERT INTO salespeople (salesperson_no, name)
 SELECT DISTINCT i.salesperson_no, i.salesperson_no
-FROM incoming_orders i JOIN new_invoice_numbers n USING (invoice_no)
+FROM incoming_orders i JOIN new_documents n USING (document_key)
 WHERE 1
 ON CONFLICT (salesperson_no) DO NOTHING;
 
 INSERT INTO ship_to_addresses (address1, address2, address3, city, state, zip, country)
 SELECT DISTINCT i.address1, i.address2, i.address3, i.city, i.state, i.zip, i.country
-FROM incoming_orders i JOIN new_invoice_numbers n USING (invoice_no)
+FROM incoming_orders i JOIN new_documents n USING (document_key)
 WHERE 1
 ON CONFLICT (address1, address2, address3, city, state, zip, country) DO NOTHING;
 
 INSERT INTO orders (
 	invoice_no, invoice_date, customer_no, bill_to_name, salesperson_no, ship_to_address_id,
 	ship_to_name, document_type, division_no, sales_source, bill_to_address1, bill_to_address2,
-	bill_to_address3, bill_to_city, bill_to_state, bill_to_zip, bill_to_country, invoice_total
+	bill_to_address3, bill_to_city, bill_to_state, bill_to_zip, bill_to_country, invoice_total,
+	erp_invoice_type, sales_order_no, apply_to_invoice_no, effective_sales_source
 )
 SELECT i.invoice_no, i.invoice_date, i.customer_no, i.bill_to_name, i.salesperson_no, a.address_id,
        i.ship_to_name, i.document_type, i.division_no, i.sales_source, i.bill_to_address1, i.bill_to_address2,
-       i.bill_to_address3, i.bill_to_city, i.bill_to_state, i.bill_to_zip, i.bill_to_country, i.invoice_total
+       i.bill_to_address3, i.bill_to_city, i.bill_to_state, i.bill_to_zip, i.bill_to_country, i.invoice_total,
+       i.erp_invoice_type, i.sales_order_no, i.apply_to_invoice_no, i.sales_source
 FROM incoming_orders i
-JOIN new_invoice_numbers n USING (invoice_no)
+JOIN new_documents n USING (document_key)
 JOIN ship_to_addresses a
   ON (a.address1, a.address2, a.address3, a.city, a.state, a.zip, a.country) =
      (i.address1, i.address2, i.address3, i.city, i.state, i.zip, i.country);
 
 INSERT INTO order_lines (order_id, item_code, item_code_desc, quantity_shipped, unit_price, extension_amount)
 SELECT o.order_id, i.item_code, i.item_code_desc, i.quantity_shipped, i.unit_price, i.extension_amount
-FROM new_invoice_numbers n
-CROSS JOIN orders o ON o.invoice_no = n.invoice_no
-CROSS JOIN incoming_lines i ON i.invoice_no = n.invoice_no;
+FROM new_documents n
+CROSS JOIN incoming_orders d ON d.document_key = n.document_key
+CROSS JOIN orders o ON (o.invoice_no, o.erp_invoice_type) = (d.invoice_no, d.erp_invoice_type)
+CROSS JOIN incoming_lines i ON i.document_key = n.document_key;
 `

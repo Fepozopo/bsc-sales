@@ -11,23 +11,29 @@ import (
 	"github.com/xuri/excelize/v2"
 )
 
-// Canonical field order separates invoice-wide fields from item-line fields.
+// Canonical field order follows the original layout, with revised fields appended.
 var fields = [...]string{
 	"ARDivisionNo", "UDF_SALE_SOURCE", "InvoiceNo", "InvoiceDate", "CustomerNo", "SalespersonNo",
 	"BillToName", "BillToAddress1", "BillToAddress2", "BillToAddress3", "BillToCity", "BillToState",
 	"BillToZipCode", "BillToCountryCode", "ShipToName", "ShipToAddress1", "ShipToAddress2",
 	"ShipToAddress3", "ShipToCity", "ShipToState", "ShipToZipCode", "ShipToCountryCode",
 	"ItemCode", "ItemCodeDesc", "QuantityShipped", "UnitPrice", "ExtensionAmt",
+	"SalesOrderNo", "ApplyToInvoiceNo", "InvoiceType",
 }
 
 const (
 	salesSource = 1
 	invoiceNo   = 2
 	invoiceDate = 3
+	billName    = 6
 	billCountry = 13
 	shipCountry = 21
 	itemCode    = 22
 	quantity    = 24
+	salesOrder  = 27
+	applyTo     = 28
+	invoiceType = 29
+	headerSize  = itemCode + len(fields) - salesOrder
 )
 
 var fieldIndexes = func() map[string]int {
@@ -63,6 +69,10 @@ func inferMapping(row []string, overrides map[string]int) (mapping, error) {
 			col = override
 		}
 		if col == 0 {
+			if i >= salesOrder {
+				m.columns[i] = -1
+				continue
+			}
 			return m, fmt.Errorf("required label %s is missing", field)
 		}
 		if col > 2*len(m.labels) || used[col] {
@@ -71,6 +81,9 @@ func inferMapping(row []string, overrides map[string]int) (mapping, error) {
 		m.columns[i] = col - 1
 		used[col] = true
 	}
+	if m.columns[invoiceType] < 0 && (m.columns[salesOrder] >= 0 || m.columns[applyTo] >= 0) {
+		return m, errors.New("required label InvoiceType is missing from revised layout")
+	}
 	return m, nil
 }
 
@@ -78,15 +91,18 @@ func inferMapping(row []string, overrides map[string]int) (mapping, error) {
 func (m mapping) proposed() map[string]int {
 	result := make(map[string]int, len(fields))
 	for i, field := range fields {
-		result[field] = m.columns[i] + 1
+		if m.columns[i] >= 0 {
+			result[field] = m.columns[i] + 1
+		}
 	}
 	return result
 }
 
 // normalizedLine holds a comparable invoice header and one invoice line.
 type normalizedLine struct {
-	number           string
+	key              string
 	header           string
+	bill             string
 	line             string
 	extension        int64
 	blankSource      bool
@@ -108,9 +124,12 @@ func (m mapping) normalize(row []string, date1904 bool, o Options) (normalizedLi
 	var values [len(fields)]string
 	for i, col := range m.columns {
 		// Excelize omits a trailing empty value cell.
-		if col < len(row) {
+		if col >= 0 && col < len(row) {
 			values[i] = strings.TrimSpace(row[col])
 		}
+	}
+	if m.columns[invoiceType] >= 0 && values[invoiceType] == "" {
+		return result, errors.New("InvoiceType is empty")
 	}
 	for _, i := range []int{fieldIndexes["ARDivisionNo"], invoiceNo, fieldIndexes["CustomerNo"], fieldIndexes["SalespersonNo"], itemCode} {
 		if values[i] == "" {
@@ -143,11 +162,23 @@ func (m mapping) normalize(row []string, date1904 bool, o Options) (normalizedLi
 		}
 		values[field] = strconv.FormatInt(scaled, 10)
 	}
+	// Compare the revised bill-to separately, so only an entirely blank
+	// snapshot can yield to one populated snapshot. Keep the legacy rules.
+	var bill string
+	if values[invoiceType] != "" {
+		snapshot := values[billName : billCountry+1]
+		if strings.Join(snapshot, "") != "" {
+			encoded, _ := json.Marshal(snapshot)
+			bill = string(encoded)
+			clear(snapshot)
+		}
+	}
 	// Tuples contain only strings, which encoding/json can always marshal.
-	header, _ := json.Marshal(values[:itemCode])
-	line, _ := json.Marshal(values[itemCode:])
+	key, _ := json.Marshal([2]string{values[invoiceNo], values[invoiceType]})
+	header, _ := json.Marshal(append(values[:itemCode:itemCode], values[salesOrder:]...))
+	line, _ := json.Marshal(values[itemCode:salesOrder])
 	return normalizedLine{
-		number: values[invoiceNo], header: string(header), line: string(line), extension: scaled,
+		key: string(key), header: string(header), bill: bill, line: string(line), extension: scaled,
 		blankSource: values[salesSource] == "", blankShipCountry: values[shipCountry] == "",
 	}, nil
 }

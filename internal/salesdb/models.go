@@ -21,25 +21,34 @@ type ImportBatch struct {
 }
 
 type Order struct {
-	OrderID         int64
-	InvoiceNo       string
-	InvoiceDate     string
-	CustomerNo      string
-	BillToName      string
-	SalespersonNo   string
-	ShipToAddressID int64
-	ShipToName      string
-	DocumentType    sql.NullString
-	DivisionNo      string
-	SalesSource     string
-	BillToAddress1  string
-	BillToAddress2  string
-	BillToAddress3  string
-	BillToCity      string
-	BillToState     string
-	BillToZip       string
-	BillToCountry   string
-	InvoiceTotal    int64
+	OrderID              int64
+	InvoiceNo            string
+	InvoiceDate          string
+	CustomerNo           string
+	BillToName           string
+	SalespersonNo        string
+	ShipToAddressID      int64
+	ShipToName           string
+	DocumentType         sql.NullString
+	DivisionNo           string
+	SalesSource          string
+	BillToAddress1       string
+	BillToAddress2       string
+	BillToAddress3       string
+	BillToCity           string
+	BillToState          string
+	BillToZip            string
+	BillToCountry        string
+	InvoiceTotal         int64
+	ErpInvoiceType       string
+	SalesOrderNo         string
+	ApplyToInvoiceNo     string
+	EffectiveSalesSource string
+}
+
+type OrderCreditLink struct {
+	CreditOrderID  int64
+	InvoiceOrderID int64
 }
 
 type OrderLine struct {
@@ -50,6 +59,11 @@ type OrderLine struct {
 	QuantityShipped int64
 	UnitPrice       int64
 	ExtensionAmount int64
+}
+
+type OrderSalesSource struct {
+	OrderID     int64
+	SalesSource string
 }
 
 type Salesperson struct {
