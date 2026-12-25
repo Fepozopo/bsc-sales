@@ -1,7 +1,7 @@
 INSERT INTO salespeople (salesperson_no, name) VALUES
     ('007', 'Alex Rivera'),
     ('012', 'Morgan Chen'),
-    ('024', 'Samir Patel');
+    ('NW024', 'Samir Patel');
 
 INSERT INTO ship_to_addresses (address_id, address1, address2, city, state, zip, country) VALUES
     (1, '100 Sample Avenue', 'Suite 100', 'Portland', 'OR', '97201', 'US'),
@@ -18,9 +18,24 @@ INSERT INTO orders (order_id, invoice_no, invoice_date, customer_no, bill_to_nam
     (3, '000103', '2026-05-14', '00042', 'Juniper Paper Co.', '012', 2, 'Juniper Receiving', 'purchase'),
     (4, '000104', '2026-05-18', '00057', 'Larkspur Books', '012', 3, 'Larkspur Stockroom', 'purchase'),
     (5, '000105', '2026-05-22', '00057', 'Larkspur Books', '012', 3, 'Larkspur Stockroom', 'credit'),
-    (6, '000106', '2024-10-18', '00063', 'Blue Finch Supply', '024', 4, 'Blue Finch Receiving', 'purchase'),
-    (7, '000107', '2026-06-01', '00071', 'Foxglove Gifts', '024', 5, 'Foxglove Stockroom', 'purchase'),
-    (8, '000108', '2026-06-02', '00071', 'Foxglove Gifts', '024', 6, 'Foxglove Outlet', 'purchase');
+    (6, '000106', '2024-10-18', '00063', 'Blue Finch Supply', 'NW024', 4, 'Blue Finch Receiving', 'purchase'),
+    (7, '000107', '2026-06-01', '00071', 'Foxglove Gifts', 'NW024', 5, 'Foxglove Stockroom', 'purchase'),
+    (8, '000108', '2026-06-02', '00071', 'Foxglove Gifts', 'NW024', 6, 'Foxglove Outlet', 'purchase');
+
+UPDATE orders
+SET sales_source = CASE
+    WHEN order_id IN (1, 2, 4) THEN 'NORTH'
+    WHEN order_id IN (3, 5, 7) THEN 'DIRECT'
+    ELSE ''
+END;
+UPDATE orders SET effective_sales_source = sales_source;
+INSERT INTO order_sales_sources (order_id, sales_source)
+    SELECT order_id, effective_sales_source FROM orders;
+
+-- Either sales source can report the verified Larkspur invoice/credit pair.
+UPDATE orders SET apply_to_invoice_no = '000104' WHERE order_id = 5;
+INSERT INTO order_credit_links (credit_order_id, invoice_order_id) VALUES (5, 4);
+INSERT INTO order_sales_sources (order_id, sales_source) VALUES (4, 'DIRECT'), (5, 'NORTH');
 
 -- Quantity uses thousandths, prices use USD millionths, and extensions use cents.
 -- The first line's discount means its $30 extension differs from quantity × price.

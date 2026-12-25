@@ -1,31 +1,33 @@
 {{template "header" .}}
 {{if .Salesperson.SalespersonNo}}
-<p class="back"><a href="/">← All invoices</a></p>
+<p class="back"><a href="{{.Sources.Selected.URL "/"}}">← Invoice explorer</a></p>
 <h1>{{.Salesperson.Name}}</h1>
 <p class="muted">Salesperson {{.Salesperson.SalespersonNo}}</p>
 <form class="panel filters" method="get" action="/salespeople/{{pathEscape .Salesperson.SalespersonNo}}">
   {{template "date-fields" .Filters}}
+  {{template "source-fields" .Sources}}
   <div class="form-actions wide">
-    <button type="submit">Apply dates</button>
-    <a href="/salespeople/{{pathEscape .Salesperson.SalespersonNo}}">Clear dates</a>
+    <button type="submit">Apply filters</button>
+    <a href="/salespeople/{{pathEscape .Salesperson.SalespersonNo}}">Clear filters</a>
   </div>
 </form>
 <h2>Invoice history</h2>
 {{else}}
 <h1>Invoices</h1>
-<p class="muted">Look up an invoice or explore sales by date, salesperson, and item.</p>
+<p class="muted">Look up an invoice or explore sales by date, salesperson, item, and sales source.</p>
 
 <form class="panel filters" method="get" action="/">
   <label class="wide">Quick search
     <input name="q" value="{{.Filters.Search}}" placeholder="Customer name, customer no., or invoice no.">
   </label>
   <label class="wide">Salesperson
-    <input name="salesperson" value="{{.Filters.Salesperson}}" placeholder="Partial name or exact salesperson no.">
+    <input name="salesperson" value="{{.Filters.Salesperson}}" placeholder="Any part of the name or number">
   </label>
   {{template "date-fields" .Filters}}
   <label class="wide">Item code (SKU)
     <input name="sku" value="{{.Filters.Sku}}" placeholder="e.g. PAD-01">
   </label>
+  {{template "source-fields" .Sources}}
   <div class="form-actions wide">
     <button type="submit">Apply filters</button>
     <a href="/">Clear all</a>
@@ -53,9 +55,9 @@
         {{range .Invoices}}
         <tr>
           <td class="nowrap"><time datetime="{{.InvoiceDate}}">{{.InvoiceDate}}</time></td>
-          <td><a href="/invoices/{{pathEscape .InvoiceNo}}">{{.InvoiceNo}}</a></td>
-          <td><a href="/customers/{{pathEscape .CustomerNo}}">{{.BillToName}}</a> <small>{{.CustomerNo}}</small></td>
-          <td>{{if $.Salesperson.SalespersonNo}}{{.SalespersonName}}{{else}}<a href="/salespeople/{{pathEscape .SalespersonNo}}">{{.SalespersonName}}</a>{{end}} <small>{{.SalespersonNo}}</small></td>
+          <td><a href="{{$.Sources.Selected.URL (printf "/invoices/%s" (pathEscape .InvoiceNo))}}">{{.InvoiceNo}}</a></td>
+          <td><a href="{{$.Sources.Selected.URL (printf "/customers/%s" (pathEscape .CustomerNo))}}">{{.BillToName}}</a> <small>{{.CustomerNo}}</small></td>
+          <td>{{if $.Salesperson.SalespersonNo}}{{.SalespersonName}}{{else}}<a href="{{$.Sources.Selected.URL (printf "/salespeople/%s" (pathEscape .SalespersonNo))}}">{{.SalespersonName}}</a>{{end}} <small>{{.SalespersonNo}}</small></td>
           <td>{{.City}}, {{.State}}</td>
           <td class="number">{{money .SalesAmount}}</td>
         </tr>
@@ -67,7 +69,7 @@
   <div class="panel empty">
     {{if .Salesperson.SalespersonNo}}
     <h2>No invoices match</h2>
-    <p>Try a different date range or clear the dates to see all invoices for this salesperson.</p>
+    <p>Try a different date range or change the selected sales sources.</p>
     {{else}}
     <h2>No invoices match</h2>
     <p>Try a different name, check that numbers include leading zeros, or remove a filter.</p>

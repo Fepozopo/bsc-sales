@@ -7,8 +7,9 @@
   {{if .ZIP.ZIP}}<input type="hidden" name="zip" value="{{.ZIP.ZIP}}">{{end}}
   {{template "date-fields" .Dates}}
   <label class="wide">Salesperson
-    <input name="salesperson" value="{{.Salesperson}}" placeholder="Partial name or exact salesperson no.">
+    <input name="salesperson" value="{{.Salesperson}}" placeholder="Any part of the name or number">
   </label>
+  {{template "source-fields" .Sources}}
   <div class="form-actions wide">
     <button type="submit">Apply filters</button>
     <a href="{{.ClearURL}}">Clear filters</a>
@@ -99,11 +100,11 @@
           {{range .Invoices}}
           <tr>
             <td>
-              <a href="/invoices/{{pathEscape .InvoiceNo}}">{{.InvoiceNo}}</a>
+              <a href="{{$.Sources.Selected.URL (printf "/invoices/%s" (pathEscape .InvoiceNo))}}">{{.InvoiceNo}}</a>
               <br><small><time datetime="{{.InvoiceDate}}">{{.InvoiceDate}}</time></small>
             </td>
             <td>
-              <a href="/customers/{{pathEscape .CustomerNo}}">{{.BillToName}}</a>
+              <a href="{{$.Sources.Selected.URL (printf "/customers/%s" (pathEscape .CustomerNo))}}">{{.BillToName}}</a>
               {{if not .Mapped}}<br><small>Off map</small>{{end}}
             </td>
             <td class="number">{{money .SalesAmount}}</td>

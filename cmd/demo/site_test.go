@@ -26,9 +26,11 @@ func TestInvoiceExplorer(t *testing.T) {
 		{"shortened identifier", "/?q=101", nil, "$0.00"},
 		{"search excludes ship-to names", "/?q=Juniper+Receiving", nil, "$0.00"},
 		{"SKU includes credit and both salespeople", "/?sku=PAD-01", []string{"000105", "000104", "000103", "000101"}, "$150.00"},
+		{"SKU ignores case", "/?sku=pAd-01", []string{"000105", "000104", "000103", "000101"}, "$150.00"},
 		{"exact salesperson number", "/?salesperson=007", []string{"000102", "000101"}, "$118.00"},
 		{"partial salesperson name", "/?salesperson=rIv", []string{"000102", "000101"}, "$118.00"},
-		{"shortened salesperson number", "/?salesperson=07", nil, "$0.00"},
+		{"partial numeric salesperson number", "/?salesperson=07", []string{"000102", "000101"}, "$118.00"},
+		{"case-insensitive rep group prefix", "/?salesperson=nw", []string{"000108", "000107", "000106"}, "$82.00"},
 		{"customer and salesperson name", "/?q=00042&salesperson=chen", []string{"000103"}, "$75.00"},
 		{"search with salesperson and SKU", "/?q=juniper&salesperson=riv&sku=PAD-01", []string{"000101"}, "$30.00"},
 		{"inclusive date filters with SKU", "/?from=2026-05-14&to=2026-05-14&sku=PAD-01", []string{"000103"}, "$60.00"},
@@ -58,6 +60,65 @@ func TestInvoiceExplorer(t *testing.T) {
 	requireText(t, body, "Invoice 000101", `href="/customers/00042"`, "Juniper Receiving",
 		"Suite 100", "Pocket notepad", "Counter display box", "$30.00", "$70.00", "$100.00")
 	getPage(t, site, "/invoices/101", http.StatusNotFound)
+}
+
+// TestSalesSourceFilter checks that the same source selection filters reporting
+// routes and that matching a linked pair through multiple sources counts it once.
+func TestSalesSourceFilter(t *testing.T) {
+	site := testSite(t)
+
+	for _, tc := range []struct {
+		query string
+		total string
+		links int
+	}{
+		{"source=NORTH", "$178.00", 4},
+		{"source=DIRECT", "$160.00", 4},
+		{"source=NORTH&source=DIRECT", "$278.00", 6},
+		{"source=", "$57.00", 2},
+		{"source=unknown", "$0.00", 0},
+	} {
+		body := getPage(t, site, "/?"+tc.query, http.StatusOK)
+		requireText(t, body, "Total sales <strong>"+tc.total+"</strong>")
+		if count := strings.Count(body, `href="/invoices/`); count != tc.links {
+			t.Errorf("%s: rendered %d invoice links, want %d", tc.query, count, tc.links)
+		}
+	}
+
+	body := getPage(t, site, "/?source=NORTH&source=DIRECT&sku=pad-01&salesperson=01", http.StatusOK)
+	requireText(t, body, `name="source" value="NORTH" checked`, `name="source" value="DIRECT" checked`,
+		`Matching item sales <strong>$120.00</strong>`,
+		`href="/invoices/000104?source=NORTH&amp;source=DIRECT"`,
+		`href="/invoices/000105?source=NORTH&amp;source=DIRECT"`)
+	excludeText(t, body, `href="/invoices/000101`, `name="source" value="" checked`)
+
+	body = getPage(t, site, "/?source=", http.StatusOK)
+	requireText(t, body, `name="source" value="" checked`, "(Blank)", `href="/invoices/000106?source="`)
+
+	body = getPage(t, site, "/salespeople/012?source=NORTH", http.StatusOK)
+	requireText(t, body, `Total sales <strong>$60.00</strong>`, `href="/invoices/000105?source=NORTH"`)
+	excludeText(t, body, `href="/invoices/000103`)
+
+	body = getPage(t, site, "/customers/00042?source=DIRECT", http.StatusOK)
+	requireText(t, body, `Total sales <strong>$75.00</strong>`, `href="/invoices/000103?source=DIRECT"`, "Kraft gift tag")
+	excludeText(t, body, `href="/invoices/000101`, `href="/invoices/000102`, "Indigo ink refill")
+
+	body = getPage(t, site, "/inactive-customers?cutoff=2026-05-09&source=NORTH", http.StatusOK)
+	requireText(t, body, `href="/customers/00042?source=NORTH"`, `href="/invoices/000102?source=NORTH"`)
+	excludeText(t, body, `href="/customers/00063`, `href="/invoices/000103`)
+
+	body = getPage(t, site, "/invoices/000105?source=NORTH", http.StatusOK)
+	requireText(t, body, "Full invoice total", "-$20.00", `href="/customers/00057?source=NORTH"`)
+	getPage(t, site, "/invoices/000105?source=", http.StatusNotFound)
+
+	body = getPage(t, site, "/sales-map?source=NORTH&source=DIRECT", http.StatusOK)
+	requireText(t, body, `<dt>Invoice count</dt><dd>6</dd>`, `<dt>Net sales</dt><dd>$278.00</dd>`,
+		`href="/sales-map?source=NORTH&amp;source=DIRECT&amp;state=OR"`,
+		`<strong>0</strong> filtered invoices are off the map`)
+
+	body = getPage(t, site, "/sales-map?source=NORTH&state=OR", http.StatusOK)
+	requireText(t, body, `<dt>Invoice count</dt><dd>2</dd>`, `<dt>Net sales</dt><dd>$118.00</dd>`,
+		`href="/sales-map?source=NORTH&amp;state=OR&amp;zip=97201"`)
 }
 
 // TestSalespersonHistory verifies the links from invoice views and the exact

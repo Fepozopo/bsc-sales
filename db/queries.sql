@@ -1,10 +1,16 @@
+-- name: ListSalesSources :many
+SELECT DISTINCT sales_source
+FROM order_sales_sources
+ORDER BY sales_source = '', sales_source;
+
 -- name: ListInvoices :many
 -- When filtering by SKU, only matching lines contribute to sales.
+-- Sales sources are a JSON array; an empty parameter means all reportable sources.
 SELECT o.invoice_no, o.invoice_date, o.customer_no, o.bill_to_name,
        s.salesperson_no, s.name AS salesperson_name, a.city, a.state, a.zip, a.country,
        CAST(CASE WHEN CAST(sqlc.arg(sku) AS TEXT) = '' THEN o.invoice_total
                  ELSE (SELECT SUM(l.extension_amount) FROM order_lines l
-                       WHERE l.order_id = o.order_id AND l.item_code = sqlc.arg(sku))
+                        WHERE l.order_id = o.order_id AND l.item_code = sqlc.arg(sku) COLLATE NOCASE)
             END AS INTEGER) AS sales_amount
 FROM orders o
 JOIN salespeople s ON s.salesperson_no = o.salesperson_no
@@ -14,12 +20,18 @@ WHERE (CAST(sqlc.arg(search) AS TEXT) = '' OR o.customer_no = sqlc.arg(search)
        OR instr(lower(o.bill_to_name), lower(sqlc.arg(search))) > 0)
   AND (CAST(sqlc.arg(date_from) AS TEXT) = '' OR o.invoice_date >= sqlc.arg(date_from))
   AND (CAST(sqlc.arg(date_to) AS TEXT) = '' OR o.invoice_date <= sqlc.arg(date_to))
-  AND (CAST(sqlc.arg(salesperson) AS TEXT) = '' OR o.salesperson_no = sqlc.arg(salesperson)
+  AND (CAST(sqlc.arg(salesperson) AS TEXT) = ''
+       OR instr(lower(o.salesperson_no), lower(sqlc.arg(salesperson))) > 0
        OR instr(lower(s.name), lower(sqlc.arg(salesperson))) > 0)
   AND (CAST(sqlc.arg(salesperson_no) AS TEXT) = '' OR o.salesperson_no = sqlc.arg(salesperson_no))
   AND (sqlc.arg(sku) = '' OR EXISTS (
-      SELECT 1 FROM order_lines l WHERE l.order_id = o.order_id AND l.item_code = sqlc.arg(sku)
+       SELECT 1 FROM order_lines l WHERE l.order_id = o.order_id AND l.item_code = sqlc.arg(sku) COLLATE NOCASE
   ))
+  AND EXISTS (
+      SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = o.order_id
+      AND (CAST(sqlc.arg(sales_sources) AS TEXT) = ''
+           OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(sqlc.arg(sales_sources), ''))))
+  )
 ORDER BY o.invoice_date DESC, o.invoice_no DESC;
 
 -- name: GetSalesperson :one
@@ -34,7 +46,12 @@ SELECT o.order_id, o.invoice_no, o.invoice_date, o.customer_no, o.bill_to_name,
 FROM orders o
 JOIN salespeople s ON s.salesperson_no = o.salesperson_no
 JOIN ship_to_addresses a ON a.address_id = o.ship_to_address_id
-WHERE o.invoice_no = ?;
+WHERE o.invoice_no = sqlc.arg(invoice_no)
+  AND EXISTS (
+      SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = o.order_id
+      AND (CAST(sqlc.arg(sales_sources) AS TEXT) = ''
+           OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(sqlc.arg(sales_sources), ''))))
+  );
 
 -- name: ListInvoiceLines :many
 SELECT item_code, item_code_desc, quantity_shipped, unit_price, extension_amount
@@ -43,21 +60,27 @@ WHERE order_id = ?
 ORDER BY line_id;
 
 -- name: GetCustomer :one
-SELECT customer_no, bill_to_name
-FROM orders
-WHERE customer_no = ?
-ORDER BY invoice_date DESC, invoice_no DESC
+SELECT o.customer_no, o.bill_to_name
+FROM orders o
+WHERE o.customer_no = ?
+  AND EXISTS (SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = o.order_id)
+ORDER BY o.invoice_date DESC, o.invoice_no DESC
 LIMIT 1;
 
 -- name: ListInactiveCustomers :many
--- Rank purchases before applying the cutoff so only a later purchase resets inactivity.
+-- Rank purchases within the selected sales sources before applying the cutoff.
 WITH purchases AS (
     SELECT customer_no, bill_to_name, invoice_no, invoice_date,
            ROW_NUMBER() OVER (
                PARTITION BY customer_no ORDER BY invoice_date DESC, invoice_no DESC
            ) AS recency
-    FROM orders
-    WHERE document_type = 'purchase'
+    FROM orders o
+    WHERE o.document_type = 'purchase'
+      AND EXISTS (
+          SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = o.order_id
+          AND (CAST(sqlc.arg(sales_sources) AS TEXT) = ''
+               OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(sqlc.arg(sales_sources), ''))))
+      )
 )
 SELECT customer_no, bill_to_name, invoice_no AS purchase_invoice_no, invoice_date AS purchase_invoice_date
 FROM purchases
@@ -65,7 +88,8 @@ WHERE recency = 1 AND invoice_date <= CAST(sqlc.arg(cutoff) AS TEXT)
 ORDER BY invoice_date, bill_to_name, customer_no;
 
 -- name: ListCustomerAddresses :many
--- Label each location with the name from the customer's most recent invoice there.
+-- Keep reportable addresses available as independent filters, even if a source
+-- selection currently has no invoices at that address.
 SELECT a.address_id, a.address1, a.address2, a.address3, a.city, a.state, a.zip, a.country,
        o.ship_to_name
 FROM ship_to_addresses a
@@ -73,6 +97,7 @@ JOIN orders o ON o.order_id = (
     SELECT history.order_id
     FROM orders history
     WHERE history.customer_no = ? AND history.ship_to_address_id = a.address_id
+      AND EXISTS (SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = history.order_id)
     ORDER BY history.invoice_date DESC, history.invoice_no DESC
     LIMIT 1
 )
@@ -87,6 +112,11 @@ WHERE o.customer_no = sqlc.arg(customer_no)
   AND (CAST(sqlc.arg(address_id) AS INTEGER) = 0 OR o.ship_to_address_id = sqlc.arg(address_id))
   AND (CAST(sqlc.arg(date_from) AS TEXT) = '' OR o.invoice_date >= sqlc.arg(date_from))
   AND (CAST(sqlc.arg(date_to) AS TEXT) = '' OR o.invoice_date <= sqlc.arg(date_to))
+  AND EXISTS (
+      SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = o.order_id
+      AND (CAST(sqlc.arg(sales_sources) AS TEXT) = ''
+           OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(sqlc.arg(sales_sources), ''))))
+  )
 ORDER BY o.invoice_date DESC, o.invoice_no DESC;
 
 -- name: ListCustomerItems :many
@@ -97,4 +127,9 @@ WHERE o.customer_no = sqlc.arg(customer_no)
   AND (CAST(sqlc.arg(address_id) AS INTEGER) = 0 OR o.ship_to_address_id = sqlc.arg(address_id))
   AND (CAST(sqlc.arg(date_from) AS TEXT) = '' OR o.invoice_date >= sqlc.arg(date_from))
   AND (CAST(sqlc.arg(date_to) AS TEXT) = '' OR o.invoice_date <= sqlc.arg(date_to))
+  AND EXISTS (
+      SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = o.order_id
+      AND (CAST(sqlc.arg(sales_sources) AS TEXT) = ''
+           OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(sqlc.arg(sales_sources), ''))))
+  )
 ORDER BY o.invoice_date DESC, o.invoice_no DESC, l.line_id;

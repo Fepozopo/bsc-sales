@@ -80,7 +80,7 @@ func TestRevisedImport(t *testing.T) {
 			assertVisibleTotals(t, db, test.sources, test.count, test.net)
 		})
 	}
-	customers, err := salesdb.New(db).ListInactiveCustomers(t.Context(), "2023-01-01")
+	customers, err := salesdb.New(db).ListInactiveCustomers(t.Context(), salesdb.ListInactiveCustomersParams{Cutoff: "2023-01-01"})
 	if err != nil || len(customers) != 1 || customers[0].PurchaseInvoiceNo != "00001" ||
 		customers[0].PurchaseInvoiceDate != "2022-01-01" {
 		t.Fatalf("inactive customers = %+v, %v; want last purchase on 2022-01-01 despite newer debit memo and adjustment", customers, err)

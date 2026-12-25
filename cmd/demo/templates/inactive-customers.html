@@ -1,14 +1,15 @@
 {{template "header" .}}
 <h1>Inactive customers</h1>
-<p class="muted">See customers whose latest purchase invoice was on or before the cutoff date. Credits do not count as purchases. The default is one year ago.</p>
+<p class="muted">See customers whose latest purchase invoice in the selected sales sources was on or before the cutoff date. Credits do not count as purchases. The default is one year ago.</p>
 
 <form class="panel filters" method="get" action="/inactive-customers">
   <label class="wide">Latest purchase invoice on or before
     <input type="date" name="cutoff" value="{{.Cutoff}}" required>
   </label>
+  {{template "source-fields" .Sources}}
   <div class="form-actions wide">
-    <button type="submit">Apply cutoff</button>
-    <a href="/inactive-customers">Reset to one year</a>
+    <button type="submit">Apply filters</button>
+    <a href="{{.Sources.Selected.URL "/inactive-customers"}}">Reset to one year</a>
   </div>
 </form>
 
@@ -25,10 +26,10 @@
       <tbody>
         {{range .Customers}}
         <tr>
-          <td><a href="/customers/{{pathEscape .CustomerNo}}">{{.BillToName}}</a></td>
+          <td><a href="{{$.Sources.Selected.URL (printf "/customers/%s" (pathEscape .CustomerNo))}}">{{.BillToName}}</a></td>
           <td>{{.CustomerNo}}</td>
           <td><time datetime="{{.PurchaseInvoiceDate}}">{{.PurchaseInvoiceDate}}</time></td>
-          <td><a href="/invoices/{{pathEscape .PurchaseInvoiceNo}}">{{.PurchaseInvoiceNo}}</a></td>
+          <td><a href="{{$.Sources.Selected.URL (printf "/invoices/%s" (pathEscape .PurchaseInvoiceNo))}}">{{.PurchaseInvoiceNo}}</a></td>
         </tr>
         {{end}}
       </tbody>

@@ -10,6 +10,7 @@
 }
 
 * { box-sizing: border-box; }
+html { scrollbar-gutter: stable; }
 body { margin: 0; background: var(--wash); color: var(--ink); }
 a { color: var(--accent); text-underline-offset: .18em; }
 a:hover { text-decoration-thickness: .15em; }
@@ -51,6 +52,25 @@ button:hover { background: #064b48; }
 .field-action, .form-actions { display: flex; align-items: end; gap: .65rem; }
 .form-actions { align-items: center; }
 .filter-note { margin: 0; overflow-wrap: anywhere; }
+.source-picker { position: relative; min-width: 0; border: 1px solid #8096a3; border-radius: .35rem; }
+.source-picker summary { padding: .55rem .65rem; cursor: pointer; font-size: .9rem; font-weight: 650; }
+.source-panel {
+  /* Overlay the options so opening the picker doesn't resize the filter grid. */
+  position: absolute;
+  z-index: 1;
+  inset-block-start: 100%;
+  inset-inline: 0;
+  padding: .55rem .65rem;
+  border: 1px solid #8096a3;
+  border-radius: .35rem;
+  background: var(--paper);
+  box-shadow: 0 .3rem .8rem #182c3c26;
+}
+.source-fields { min-width: 0; margin: 0; padding: 0; border: 0; }
+.source-fields legend { padding: 0; font-size: .85rem; }
+.source-options { max-height: 12rem; overflow-y: auto; margin-block: .25rem; padding: .25rem; }
+.source-options label { display: flex; align-items: center; gap: .45rem; min-height: 1.75rem; overflow-wrap: anywhere; }
+.source-options input { display: inline-block; width: auto; min-height: auto; margin: 0; }
 
 .summary { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .4rem 1rem; margin-block: 1.25rem .65rem; }
 .summary p { margin: 0; }

@@ -1,5 +1,5 @@
 {{template "header" .}}
-<p class="back"><a href="/">← All invoices</a></p>
+<p class="back"><a href="{{.Sources.Selected.URL "/"}}">← Invoice explorer</a></p>
 <h1>{{.Customer.BillToName}}</h1>
 <p class="muted">Customer {{.Customer.CustomerNo}}</p>
 
@@ -13,9 +13,10 @@
     </select>
   </label>
   {{template "date-fields" .Dates}}
+  {{template "source-fields" .Sources}}
   <div class="form-actions wide">
     <button type="submit">Apply filters</button>
-    <a href="/customers/{{pathEscape .Customer.CustomerNo}}{{if .ActiveAddress.AddressID}}?address={{.ActiveAddress.AddressID}}{{end}}">Clear dates</a>
+    <a href="{{.ClearDatesURL}}">Clear dates</a>
   </div>
   <p class="filter-note muted wide"><strong>Showing:</strong>
     {{if .ActiveAddress.AddressID}}{{.ActiveAddress.ShipToName}} — {{template "address" .ActiveAddress}}{{else}}All ship-to addresses{{end}}
@@ -37,7 +38,7 @@
       {{range .Invoices}}
       <tr>
         <td class="nowrap"><time datetime="{{.InvoiceDate}}">{{.InvoiceDate}}</time></td>
-        <td><a href="/invoices/{{pathEscape .InvoiceNo}}">{{.InvoiceNo}}</a></td>
+        <td><a href="{{$.Sources.Selected.URL (printf "/invoices/%s" (pathEscape .InvoiceNo))}}">{{.InvoiceNo}}</a></td>
         <td>{{.ShipToName}}<br><small>{{template "address" .}}</small></td>
         <td class="number">{{money .InvoiceTotal}}</td>
       </tr>
@@ -46,7 +47,7 @@
   </table>
 </div>
 {{else}}
-<p class="panel">No invoices match the selected dates and ship-to address.</p>
+<p class="panel">No invoices match the selected filters.</p>
 {{end}}
 
 <h2>Item history</h2>
@@ -64,13 +65,13 @@
       <tr>
         <td class="nowrap"><time datetime="{{.InvoiceDate}}">{{.InvoiceDate}}</time></td>
         <td>{{.ItemCode}}</td><td>{{.ItemCodeDesc}}</td><td class="number">{{quantity .QuantityShipped}}</td>
-        <td><a href="/invoices/{{pathEscape .InvoiceNo}}">{{.InvoiceNo}}</a></td>
+        <td><a href="{{$.Sources.Selected.URL (printf "/invoices/%s" (pathEscape .InvoiceNo))}}">{{.InvoiceNo}}</a></td>
       </tr>
       {{end}}
     </tbody>
   </table>
 </div>
 {{else}}
-<p class="panel">No items match the selected dates and ship-to address.</p>
+<p class="panel">No items match the selected filters.</p>
 {{end}}
 {{template "footer"}}

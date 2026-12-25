@@ -61,6 +61,7 @@ type salesMapPage struct {
 	Title, ViewBox            string
 	Dates                     dateRange
 	Salesperson               string
+	Sources                   sourceFilter
 	State                     mapState
 	ZIP                       mapZIP
 	USURL, StateURL, ClearURL string
@@ -96,10 +97,14 @@ func (s site) salesMap(w http.ResponseWriter, r *http.Request) {
 	}
 	rep := strings.TrimSpace(values.Get("salesperson"))
 	stateCode, zipCode := values.Get("state"), values.Get("zip")
+	sources, ok := s.reportSources(w, r)
+	if !ok {
+		return
+	}
 	page := salesMapPage{
-		Title: "Sales map", Dates: dates, Salesperson: rep,
-		USURL:    mapURL(dates, rep, "", ""),
-		ClearURL: mapURL(dateRange{}, "", stateCode, zipCode),
+		Title: "Sales map", Dates: dates, Salesperson: rep, Sources: sources,
+		USURL:    mapURL(dates, rep, sources.Selected, "", ""),
+		ClearURL: mapURL(dateRange{}, "", nil, stateCode, zipCode),
 	}
 	if stateCode != "" {
 		index := slices.IndexFunc(demoGeography.States, func(state mapState) bool { return state.Code == stateCode })
@@ -108,7 +113,7 @@ func (s site) salesMap(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		page.State = demoGeography.States[index]
-		page.StateURL = mapURL(dates, rep, stateCode, "")
+		page.StateURL = mapURL(dates, rep, sources.Selected, stateCode, "")
 	}
 	if zipCode != "" {
 		location, ok := demoGeography.location("US", stateCode, zipCode)
@@ -121,6 +126,7 @@ func (s site) salesMap(w http.ResponseWriter, r *http.Request) {
 
 	invoices, err := s.queries.ListInvoices(r.Context(), salesdb.ListInvoicesParams{
 		DateFrom: dates.DateFrom, DateTo: dates.DateTo, Salesperson: rep,
+		SalesSources: sources.Selected.sqlValue(),
 	})
 	if err != nil {
 		serverError(w, err)
@@ -164,15 +170,15 @@ func (page *salesMapPage) populate(invoices []salesdb.ListInvoicesRow) {
 			continue
 		}
 		page.States = append(page.States, mapStateLink{
-			mapState: state, URL: mapURL(page.Dates, page.Salesperson, state.Code, ""),
+			mapState: state, URL: mapURL(page.Dates, page.Salesperson, page.Sources.Selected, state.Code, ""),
 			Selected: state.Code == page.State.Code,
 		})
 	}
 
 	for location, total := range totals {
 		total.mapZIP = location
-		total.StateURL = mapURL(page.Dates, page.Salesperson, location.State, "")
-		total.ZIPURL = mapURL(page.Dates, page.Salesperson, location.State, location.ZIP)
+		total.StateURL = mapURL(page.Dates, page.Salesperson, page.Sources.Selected, location.State, "")
+		total.ZIPURL = mapURL(page.Dates, page.Salesperson, page.Sources.Selected, location.State, location.ZIP)
 		total.Selected = location == page.ZIP
 		// An area proportional to invoice count needs a square-root radius.
 		// Scale both the dot and its click target to offset the state zoom.
@@ -221,8 +227,8 @@ func (geography mapGeography) viewport(state mapState) (x, y, scale float64) {
 }
 
 // mapURL links to a geographic selection without losing the active report filters.
-func mapURL(dates dateRange, salesperson, state, zip string) string {
-	values := url.Values{}
+func mapURL(dates dateRange, salesperson string, sources sourceSelection, state, zip string) string {
+	values := url.Values{"source": sources}
 	for name, value := range map[string]string{
 		"from": dates.DateFrom, "to": dates.DateTo, "salesperson": salesperson, "state": state, "zip": zip,
 	} {

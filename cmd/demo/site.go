@@ -36,16 +36,18 @@ type site struct {
 type invoiceListPage struct {
 	Title       string
 	Filters     salesdb.ListInvoicesParams
+	Sources     sourceFilter
 	Salesperson salesdb.Salesperson
 	Invoices    []salesdb.ListInvoicesRow
 	SalesTotal  int64
 }
 
-// invoicePage holds the complete invoice independent of any list filters.
+// invoicePage holds the complete invoice and the source selection for its links.
 type invoicePage struct {
 	Title   string
 	Invoice salesdb.GetInvoiceRow
 	Lines   []salesdb.ListInvoiceLinesRow
+	Sources sourceFilter
 }
 
 // dateRange holds optional, inclusive invoice dates in YYYY-MM-DD format.
@@ -61,6 +63,8 @@ type customerPage struct {
 	Addresses     []salesdb.ListCustomerAddressesRow
 	ActiveAddress salesdb.ListCustomerAddressesRow
 	Dates         dateRange
+	Sources       sourceFilter
+	ClearDatesURL string
 	Invoices      []salesdb.ListCustomerInvoicesRow
 	Items         []salesdb.ListCustomerItemsRow
 	SalesTotal    int64
@@ -70,6 +74,7 @@ type customerPage struct {
 type inactiveCustomersPage struct {
 	Title     string
 	Cutoff    string
+	Sources   sourceFilter
 	Customers []salesdb.ListInactiveCustomersRow
 }
 
@@ -123,7 +128,8 @@ func parseDateRange(values url.Values) (dateRange, error) {
 	return dates, nil
 }
 
-// salesperson shows the invoice history for the exact salesperson number and optional dates.
+// salesperson shows the exact salesperson's invoice history with optional date
+// and sales-source filters.
 func (s site) salesperson(w http.ResponseWriter, r *http.Request) {
 	rep, err := s.queries.GetSalesperson(r.Context(), r.PathValue("salesperson"))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -147,8 +153,15 @@ func (s site) salesperson(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// showInvoices fills the page with matching invoices and sums their reported extensions.
+// showInvoices applies the selected sources, fills the page with matching
+// invoices, and sums their reported extensions.
 func (s site) showInvoices(w http.ResponseWriter, r *http.Request, page invoiceListPage) {
+	sources, ok := s.reportSources(w, r)
+	if !ok {
+		return
+	}
+	page.Sources = sources
+	page.Filters.SalesSources = sources.Selected.sqlValue()
 	invoices, err := s.queries.ListInvoices(r.Context(), page.Filters)
 	if err != nil {
 		serverError(w, err)
@@ -161,7 +174,8 @@ func (s site) showInvoices(w http.ResponseWriter, r *http.Request, page invoiceL
 	render(w, "invoices.html", page)
 }
 
-// inactiveCustomers lists each customer whose most recent purchase invoice meets the cutoff.
+// inactiveCustomers lists customers whose latest purchase in the selected
+// sales sources meets the cutoff.
 func (s site) inactiveCustomers(w http.ResponseWriter, r *http.Request) {
 	cutoff := r.URL.Query().Get("cutoff")
 	if cutoff == "" {
@@ -176,20 +190,30 @@ func (s site) inactiveCustomers(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Enter a cutoff date in YYYY-MM-DD format.", http.StatusBadRequest)
 		return
 	}
-	customers, err := s.queries.ListInactiveCustomers(r.Context(), cutoff)
+	sources, ok := s.reportSources(w, r)
+	if !ok {
+		return
+	}
+	customers, err := s.queries.ListInactiveCustomers(r.Context(), salesdb.ListInactiveCustomersParams{
+		Cutoff: cutoff, SalesSources: sources.Selected.sqlValue(),
+	})
 	if err != nil {
 		serverError(w, err)
 		return
 	}
 	render(w, "inactive-customers.html", inactiveCustomersPage{
-		Title: "Inactive customers", Cutoff: cutoff, Customers: customers,
+		Title: "Inactive customers", Cutoff: cutoff, Sources: sources, Customers: customers,
 	})
 }
 
-// invoice loads the requested invoice and every line for its exact text identifier.
+// invoice loads the requested invoice within the selected sales sources and
+// returns all of its lines regardless of the list's SKU filter.
 func (s site) invoice(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	invoice, err := s.queries.GetInvoice(ctx, r.PathValue("invoice"))
+	selected := sourceSelection(r.URL.Query()["source"])
+	invoice, err := s.queries.GetInvoice(ctx, salesdb.GetInvoiceParams{
+		InvoiceNo: r.PathValue("invoice"), SalesSources: selected.sqlValue(),
+	})
 	if errors.Is(err, sql.ErrNoRows) {
 		http.NotFound(w, r)
 		return
@@ -205,10 +229,12 @@ func (s site) invoice(w http.ResponseWriter, r *http.Request) {
 	}
 	render(w, "invoice.html", invoicePage{
 		Title: "Invoice " + invoice.InvoiceNo, Invoice: invoice, Lines: lines,
+		Sources: sourceFilter{Selected: selected},
 	})
 }
 
-// customer renders invoice and item history and totals for a customer, optionally scoped by address and dates.
+// customer renders invoice and item history and totals for a customer,
+// optionally filtered by sales source, address, and dates.
 func (s site) customer(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	customerNo := r.PathValue("customer")
@@ -246,8 +272,14 @@ func (s site) customer(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	sources, ok := s.reportSources(w, r)
+	if !ok {
+		return
+	}
+	selected := sources.Selected.sqlValue()
 	invoices, err := s.queries.ListCustomerInvoices(ctx, salesdb.ListCustomerInvoicesParams{
 		CustomerNo: customerNo, AddressID: active.AddressID, DateFrom: dates.DateFrom, DateTo: dates.DateTo,
+		SalesSources: selected,
 	})
 	if err != nil {
 		serverError(w, err)
@@ -255,6 +287,7 @@ func (s site) customer(w http.ResponseWriter, r *http.Request) {
 	}
 	items, err := s.queries.ListCustomerItems(ctx, salesdb.ListCustomerItemsParams{
 		CustomerNo: customerNo, AddressID: active.AddressID, DateFrom: dates.DateFrom, DateTo: dates.DateTo,
+		SalesSources: selected,
 	})
 	if err != nil {
 		serverError(w, err)
@@ -264,9 +297,18 @@ func (s site) customer(w http.ResponseWriter, r *http.Request) {
 	for _, invoice := range invoices {
 		total += invoice.InvoiceTotal
 	}
+	clearDates := url.Values{"source": sources.Selected}
+	if active.AddressID != 0 {
+		clearDates.Set("address", strconv.FormatInt(active.AddressID, 10))
+	}
+	clearDatesURL := "/customers/" + url.PathEscape(customerNo)
+	if query := clearDates.Encode(); query != "" {
+		clearDatesURL += "?" + query
+	}
 	render(w, "customer.html", customerPage{
 		Title: customer.BillToName, Customer: customer, Addresses: addresses, ActiveAddress: active,
-		Dates: dates, Invoices: invoices, Items: items, SalesTotal: total,
+		Dates: dates, Sources: sources, ClearDatesURL: clearDatesURL,
+		Invoices: invoices, Items: items, SalesTotal: total,
 	})
 }
 
