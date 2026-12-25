@@ -249,7 +249,12 @@ func TestSalesSourceFilter(t *testing.T) {
 // TestSalespersonHistory verifies the links from invoice views and the exact
 // salesperson scope, ordering, and total on the destination page.
 func TestSalespersonHistory(t *testing.T) {
-	site := testSite(t)
+	db := testDB(t)
+	if _, err := db.ExecContext(t.Context(), "INSERT INTO salespeople VALUES ('FUTURE', 'Directory Only')"); err != nil {
+		t.Fatal(err)
+	}
+	site := NewHandler(db)
+	getPage(t, site, "/salespeople/FUTURE", http.StatusNotFound)
 	for _, target := range []string{"/", "/invoices/000103"} {
 		body := getPage(t, site, target, http.StatusOK)
 		requireText(t, body, `href="/salespeople/012">Morgan Chen</a>`)

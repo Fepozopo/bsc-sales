@@ -116,11 +116,17 @@ func (q *Queries) GetCustomer(ctx context.Context, customerNo string) (GetCustom
 }
 
 const getSalesperson = `-- name: GetSalesperson :one
-SELECT salesperson_no, name
-FROM salespeople
-WHERE salesperson_no = ?
+SELECT s.salesperson_no, s.name
+FROM salespeople s
+WHERE s.salesperson_no = ?
+  AND EXISTS (
+      SELECT 1 FROM orders o
+      WHERE o.salesperson_no = s.salesperson_no
+        AND EXISTS (SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = o.order_id)
+  )
 `
 
+// A directory entry alone does not make a salesperson reportable.
 func (q *Queries) GetSalesperson(ctx context.Context, salespersonNo string) (Salesperson, error) {
 	row := q.db.QueryRowContext(ctx, getSalesperson, salespersonNo)
 	var i Salesperson

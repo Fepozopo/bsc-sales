@@ -90,3 +90,16 @@ The command prints the preview and waits for the exact word `commit`. It reuses 
 The importer preserves the original source and stores the effective source separately. `order_sales_sources` contains the reporting scopes for each document: `''` represents **(Blank)**, and no row means the document is held for review. For verified cross-source pairs, both source codes have access to both documents. Reporting checks this relation with `EXISTS` so documents count once.
 
 Use `-database` without `-commit` to compare read-only. A database target uses the schema's fixed 3/6/2 scales and cannot be combined with `-baseline`.
+
+## Import salesperson names
+
+Use the ERP's `Salesperson No.,Name` CSV with an existing migrated private database. This works before or after importing invoices:
+
+```sh
+go run ./cmd/import-salespeople -database /path/to/private/history.sqlite data_exports/salespersons.csv
+go run ./cmd/import-salespeople -database /path/to/private/history.sqlite -commit data_exports/salespersons.csv
+```
+
+The first command is a read-only preview. Review new codes, placeholders that would get names, name changes, and how many stored document groups would still show only a code. The second command previews again and asks you to type `commit` before applying changes in one transaction.
+
+Codes are matched as text, preserving case and leading zeros. The import rejects duplicate codes and malformed rows. It adds new codes with nonblank names and updates existing names. Blank names and codes omitted from the CSV leave existing rows alone. Later invoice imports retain loaded names and use the code for any salesperson without a name. Keep the CSV private alongside the invoice exports.

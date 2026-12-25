@@ -64,9 +64,15 @@ WHERE (CAST(sqlc.arg(date_from) AS TEXT) = '' OR o.invoice_date >= sqlc.arg(date
 GROUP BY a.address_id;
 
 -- name: GetSalesperson :one
-SELECT salesperson_no, name
-FROM salespeople
-WHERE salesperson_no = ?;
+-- A directory entry alone does not make a salesperson reportable.
+SELECT s.salesperson_no, s.name
+FROM salespeople s
+WHERE s.salesperson_no = ?
+  AND EXISTS (
+      SELECT 1 FROM orders o
+      WHERE o.salesperson_no = s.salesperson_no
+        AND EXISTS (SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = o.order_id)
+  );
 
 -- name: FindInvoiceDocuments :many
 -- Two rows are enough to detect an ambiguous number-only URL.
