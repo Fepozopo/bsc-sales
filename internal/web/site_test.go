@@ -71,12 +71,12 @@ func TestInvoiceExplorer(t *testing.T) {
 	getPage(t, site, "/invoices/101", http.StatusNotFound)
 }
 
-// TestReportPagination checks that each invoice table renders only one page
-// while its count and signed sales include every filtered document.
+// TestReportPagination checks numbered and sequential navigation while totals
+// remain over every filtered document and each table stays capped at one page.
 func TestReportPagination(t *testing.T) {
 	db := testDB(t)
 	if _, err := db.ExecContext(t.Context(), `
-		WITH RECURSIVE ids(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM ids WHERE i < 53)
+		WITH RECURSIVE ids(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM ids WHERE i < 353)
 		INSERT INTO orders (order_id, invoice_no, invoice_date, customer_no, bill_to_name, salesperson_no,
 		                    ship_to_address_id, ship_to_name, document_type, invoice_total)
 		SELECT 100+i, printf('PG%03d', i), '2026-12-01', '00042', 'Juniper Paper Co.', '007',
@@ -92,29 +92,50 @@ func TestReportPagination(t *testing.T) {
 	site := NewHandler(db)
 
 	for _, tc := range []struct{ name, path, total string }{
-		{"invoice SKU results", "/?from=2026-12-01&sku=pad-01&source=NORTH", "Matching item sales <strong>$1,060.00</strong>"},
-		{"ZIP invoices", "/sales-map?from=2026-12-01&source=NORTH&state=OR&zip=97201", "<dt>Net sales</dt><dd>$1,590.00</dd>"},
+		{"invoice SKU results", "/?from=2026-12-01&sku=pad-01&source=NORTH", "Matching item sales <strong>$7,060.00</strong>"},
+		{"ZIP invoices", "/sales-map?from=2026-12-01&source=NORTH&state=OR&zip=97201", "<dt>Net sales</dt><dd>$10,590.00</dd>"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			first := getPage(t, site, tc.path, http.StatusOK)
-			requireText(t, first, tc.total, "Showing 1–50 of 53", `/invoices/PG004?source=NORTH`)
-			excludeText(t, first, "/invoices/PG003")
+			requireText(t, first, tc.total, "Showing 1–50 of 353", `/invoices/PG304?source=NORTH`,
+				`aria-current="page">1`, `aria-label="Page 5"`, `name="page" min="1" max="8" value="1"`,
+				`<input type="hidden" name="source" value="NORTH">`)
+			excludeText(t, first, "/invoices/PG303", `aria-label="Page 6"`)
 			if count := strings.Count(first, `href="/invoices/PG`); count != 50 {
 				t.Errorf("page 1 rendered %d invoices, want 50", count)
 			}
-			beforeLink, _, found := strings.Cut(first, `" rel="next">Next`)
+			const nextLink = `" rel="next">Next`
+			if strings.Count(first, nextLink) != 2 ||
+				strings.Index(first, nextLink) > strings.Index(first, "<table>") ||
+				strings.LastIndex(first, nextLink) < strings.Index(first, "</table>") {
+				t.Fatal("expected Next links above and below the table")
+			}
+			beforeLink, _, found := strings.Cut(first, nextLink)
 			linkStart := strings.LastIndex(beforeLink, `href="`)
 			if !found || linkStart < 0 {
 				t.Fatal("missing next page link")
 			}
 			next := html.UnescapeString(beforeLink[linkStart+len(`href="`):])
 			second := getPage(t, site, next, http.StatusOK)
-			requireText(t, second, tc.total, "Showing 51–53 of 53", `/invoices/PG003?source=NORTH`, `rel="prev"`)
-			excludeText(t, second, "/invoices/PG004", `rel="next"`)
-			if count := strings.Count(second, `href="/invoices/PG`); count != 3 {
-				t.Errorf("page 2 rendered %d invoices, want 3", count)
+			requireText(t, second, tc.total, "Showing 51–100 of 353", `/invoices/PG303?source=NORTH`,
+				`aria-current="page">2`, `rel="prev"`)
+			if count := strings.Count(second, `rel="prev"`); count != 2 {
+				t.Errorf("page 2 rendered %d Previous links, want 2", count)
 			}
-			getPage(t, site, tc.path+"&page=3", http.StatusFound)
+			excludeText(t, second, "/invoices/PG304", "/invoices/PG253")
+
+			beforeLast, _, found := strings.Cut(first, `" aria-label="Page 8">8`)
+			linkStart = strings.LastIndex(beforeLast, `href="`)
+			if !found || linkStart < 0 {
+				t.Fatal("missing numbered link to the last page")
+			}
+			last := getPage(t, site, html.UnescapeString(beforeLast[linkStart+len(`href="`):]), http.StatusOK)
+			requireText(t, last, tc.total, "Showing 351–353 of 353", `/invoices/PG003?source=NORTH`, `aria-current="page">8`)
+			excludeText(t, last, "/invoices/PG004", `rel="next"`)
+			if count := strings.Count(last, `href="/invoices/PG`); count != 3 {
+				t.Errorf("last page rendered %d invoices, want 3", count)
+			}
+			getPage(t, site, tc.path+"&page=9", http.StatusFound)
 			getPage(t, site, tc.path+"&page=0", http.StatusBadRequest)
 		})
 	}

@@ -91,6 +91,7 @@
     {{else if not .ZIP.ZIP}}
     <h3>Mapped ZIPs</h3>
     {{if .ZIPs}}
+    {{template "pagination" .Pager}}
     <div class="table-frame" tabindex="0" role="region" aria-label="Mapped ZIPs">
       <table>
         <thead><tr><th scope="col">ZIP</th><th scope="col" class="number">Invoices</th><th scope="col" class="number">Net sales</th></tr></thead>
@@ -112,6 +113,7 @@
     {{else}}
     <h3>Matching invoices</h3>
     {{if .Invoices}}
+    {{template "pagination" .Pager}}
     <div class="table-frame" tabindex="0" role="region" aria-label="Matching invoices">
       <table>
         <thead><tr><th scope="col">Invoice</th><th scope="col">Customer</th><th scope="col" class="number">Net sales</th></tr></thead>

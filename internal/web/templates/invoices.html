@@ -36,9 +36,12 @@
 {{end}}
 
 <section aria-label="Results">
-  <div class="summary">
-    <p>{{groupedInt .Pager.Total}} {{if eq .Pager.Total 1}}invoice{{else}}invoices{{end}}</p>
-    <p>{{if .Filters.Sku}}Matching item sales{{else}}Total sales{{end}} <strong>{{money .SalesTotal}}</strong></p>
+  <div class="invoice-table-toolbar">
+    {{template "pagination" .Pager}}
+    <div class="summary">
+      <p>{{groupedInt .Pager.Total}} {{if eq .Pager.Total 1}}invoice{{else}}invoices{{end}}</p>
+      <p>{{if .Filters.Sku}}Matching item sales{{else}}Total sales{{end}} <strong>{{money .SalesTotal}}</strong></p>
+    </div>
   </div>
   {{if .Invoices}}
   <div class="table-frame" tabindex="0" role="region" aria-label="Invoice results">

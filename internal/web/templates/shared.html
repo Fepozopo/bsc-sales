@@ -48,9 +48,26 @@
 {{define "pagination"}}
   {{if or .PreviousURL .NextURL}}
   <nav class="pagination" aria-label="Pagination">
-    <span>Showing {{groupedInt .First}}–{{groupedInt .Last}} of {{groupedInt .Total}}</span>
-    {{if .PreviousURL}}<a href="{{.PreviousURL}}" rel="prev">Previous</a>{{end}}
-    {{if .NextURL}}<a href="{{.NextURL}}" rel="next">Next</a>{{end}}
+    <span class="muted">Showing {{groupedInt .First}}–{{groupedInt .Last}} of {{groupedInt .Total}}</span>
+    <div class="page-links">
+      {{if .PreviousURL}}<a href="{{.PreviousURL}}" rel="prev">Previous</a>{{end}}
+      {{range .Links}}
+        {{if eq .Number 0}}<span aria-hidden="true">…</span>
+        {{else if eq .Number $.Current}}<span aria-current="page">{{groupedInt .Number}}</span>
+        {{else}}<a href="{{.URL}}" aria-label="Page {{groupedInt .Number}}">{{groupedInt .Number}}</a>
+        {{end}}
+      {{end}}
+      {{if .NextURL}}<a href="{{.NextURL}}" rel="next">Next</a>{{end}}
+    </div>
+    {{if .JumpPath}}
+    <form class="page-jump" method="get" action="{{.JumpPath}}" aria-label="Go to page">
+      {{range $name, $values := .JumpFilters}}{{range $values}}
+      <input type="hidden" name="{{$name}}" value="{{.}}">
+      {{end}}{{end}}
+      <label>Page <input type="number" name="page" min="1" max="{{.LastPage}}" value="{{.Current}}" required></label>
+      <button type="submit">Go</button>
+    </form>
+    {{end}}
   </nav>
   {{end}}
 {{end}}

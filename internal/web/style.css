@@ -74,7 +74,19 @@ button:hover { background: #064b48; }
 .summary { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .4rem 1rem; margin-block: 1.25rem .65rem; }
 .summary p { margin: 0; }
 .summary strong { margin-left: .4rem; color: var(--accent); font-size: 1.2rem; }
-.pagination { display: flex; flex-wrap: wrap; gap: .5rem 1rem; margin-top: .75rem; }
+.invoice-table-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1rem; margin-block: 1.25rem .65rem; }
+.invoice-table-toolbar .summary { justify-content: flex-end; margin: 0 0 0 auto; }
+.invoice-table-toolbar .pagination { margin: 0; }
+.pagination { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; margin-top: .75rem; font-size: .9rem; }
+.pagination + .table-frame { margin-top: .75rem; }
+.page-links, .page-jump, .page-jump label { display: flex; align-items: center; gap: .25rem; }
+.page-links { flex-wrap: wrap; font-variant-numeric: tabular-nums; }
+.page-links a, .page-links span { padding: .2rem .4rem; }
+.page-links [aria-current="page"] { border-radius: .3rem; background: var(--accent); color: white; font-weight: 700; }
+.page-jump input, .page-jump button { min-height: 2rem; margin: 0; padding: .25rem .4rem; }
+.page-jump input { width: 8ch; }
+.page-jump button { color: var(--accent); background: var(--paper); }
+.page-jump button:hover { background: #eaf2f4; }
 .empty h2 { margin-top: 0; }
 .metadata { display: flex; flex-wrap: wrap; gap: 1rem 2rem; }
 dt { color: var(--muted); font-size: .85rem; font-weight: 650; }
