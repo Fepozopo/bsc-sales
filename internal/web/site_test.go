@@ -3,6 +3,7 @@ package web
 import (
 	"database/sql"
 	_ "embed"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -11,7 +12,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Fepozopo/bsc-sales/internal/salesdb"
 	_ "modernc.org/sqlite" // Register the SQLite driver for the fixture database.
 )
 
@@ -71,6 +71,72 @@ func TestInvoiceExplorer(t *testing.T) {
 	getPage(t, site, "/invoices/101", http.StatusNotFound)
 }
 
+// TestReportPagination checks that each invoice table renders only one page
+// while its count and signed sales include every filtered document.
+func TestReportPagination(t *testing.T) {
+	db := testDB(t)
+	if _, err := db.ExecContext(t.Context(), `
+		WITH RECURSIVE ids(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM ids WHERE i < 53)
+		INSERT INTO orders (order_id, invoice_no, invoice_date, customer_no, bill_to_name, salesperson_no,
+		                    ship_to_address_id, ship_to_name, document_type, invoice_total)
+		SELECT 100+i, printf('PG%03d', i), '2026-12-01', '00042', 'Juniper Paper Co.', '007',
+		       2, 'Juniper Receiving', 'purchase', 3000 FROM ids;
+		INSERT INTO order_sales_sources SELECT order_id, 'NORTH' FROM orders WHERE order_id > 100;
+		INSERT INTO order_lines (order_id, item_code, item_code_desc, quantity_shipped, unit_price, extension_amount)
+		SELECT order_id, 'PAD-01', 'Pocket notepad', 1000, 20000000, 2000 FROM orders WHERE order_id > 100
+		UNION ALL
+		SELECT order_id, 'INK-03', 'Indigo ink refill', 1000, 10000000, 1000 FROM orders WHERE order_id > 100;
+	`); err != nil {
+		t.Fatalf("seed pagination fixture: %v", err)
+	}
+	site := NewHandler(db)
+
+	for _, tc := range []struct{ name, path, total string }{
+		{"invoice SKU results", "/?from=2026-12-01&sku=pad-01&source=NORTH", "Matching item sales <strong>$1,060.00</strong>"},
+		{"ZIP invoices", "/sales-map?from=2026-12-01&source=NORTH&state=OR&zip=97201", "<dt>Net sales</dt><dd>$1,590.00</dd>"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			first := getPage(t, site, tc.path, http.StatusOK)
+			requireText(t, first, tc.total, "Showing 1–50 of 53", `/invoices/PG004?source=NORTH`)
+			excludeText(t, first, "/invoices/PG003")
+			if count := strings.Count(first, `href="/invoices/PG`); count != 50 {
+				t.Errorf("page 1 rendered %d invoices, want 50", count)
+			}
+			beforeLink, _, found := strings.Cut(first, `" rel="next">Next`)
+			linkStart := strings.LastIndex(beforeLink, `href="`)
+			if !found || linkStart < 0 {
+				t.Fatal("missing next page link")
+			}
+			next := html.UnescapeString(beforeLink[linkStart+len(`href="`):])
+			second := getPage(t, site, next, http.StatusOK)
+			requireText(t, second, tc.total, "Showing 51–53 of 53", `/invoices/PG003?source=NORTH`, `rel="prev"`)
+			excludeText(t, second, "/invoices/PG004", `rel="next"`)
+			if count := strings.Count(second, `href="/invoices/PG`); count != 3 {
+				t.Errorf("page 2 rendered %d invoices, want 3", count)
+			}
+			getPage(t, site, tc.path+"&page=3", http.StatusFound)
+			getPage(t, site, tc.path+"&page=0", http.StatusBadRequest)
+		})
+	}
+}
+
+// TestMoneyGroupsThousands covers positive and negative USD totals and the
+// leading zero needed for negative amounts below one dollar.
+func TestMoneyGroupsThousands(t *testing.T) {
+	for _, tc := range []struct {
+		cents int64
+		want  string
+	}{
+		{123456789, "$1,234,567.89"},
+		{-123456789, "-$1,234,567.89"},
+		{-1, "-$0.01"},
+	} {
+		if got := money(tc.cents); got != tc.want {
+			t.Errorf("money(%d) = %q, want %q", tc.cents, got, tc.want)
+		}
+	}
+}
+
 // TestTypedInvoiceLinks checks that invoices and credits with the same number
 // link to separate documents and an ambiguous number-only URL picks neither.
 func TestTypedInvoiceLinks(t *testing.T) {
@@ -88,7 +154,7 @@ func TestTypedInvoiceLinks(t *testing.T) {
 	`); err != nil {
 		t.Fatalf("add typed invoice fixture: %v", err)
 	}
-	site := NewHandler(salesdb.New(db))
+	site := NewHandler(db)
 	body := getPage(t, site, "/?q=000101&source=NORTH", http.StatusOK)
 	requireText(t, body, `href="/invoices/000101/IN?source=NORTH"`, `href="/invoices/000101/CM?source=NORTH"`)
 	getPage(t, site, "/invoices/000101?source=NORTH", http.StatusFound)
@@ -289,7 +355,7 @@ func TestCustomerHistory(t *testing.T) {
 // database cleanup with the test.
 func testSite(t *testing.T) http.Handler {
 	t.Helper()
-	return NewHandler(salesdb.New(testDB(t)))
+	return NewHandler(testDB(t))
 }
 
 // testDB applies the product's Goose migrations to a temporary SQLite database

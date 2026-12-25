@@ -1,6 +1,6 @@
 {{template "header" .}}
 <h1>Sales map</h1>
-<p class="muted">Explore sales by ship-to ZIP. Larger circles represent more invoices.</p>
+<p class="muted">Explore sales by historical ship-to state and ZIP.</p>
 
 <form class="panel filters" method="get" action="/sales-map">
   {{if .State.Code}}<input type="hidden" name="state" value="{{.State.Code}}">{{end}}
@@ -36,40 +36,59 @@
   <figure class="panel map-figure">
     <svg class="sales-map" viewBox="{{.ViewBox}}" role="group" aria-label="Ship-to sales map">
       {{range .States}}
-      <a href="{{.URL}}" aria-label="View {{.Name}}" class="map-state{{if .Selected}} selected{{end}}">
-        <title>{{.Name}}</title>
+      <a href="{{.URL}}" aria-label="View {{.Name}}" class="map-state{{if .Selected}} selected{{end}}" data-shade="{{.Shade}}">
+        <title>{{.Name}}{{if .InvoiceCount}}: {{groupedInt .InvoiceCount}} {{if eq .InvoiceCount 1}}invoice{{else}}invoices{{end}}, {{money .NetSales}} net sales{{end}}</title>
         <path d="{{.Path}}" vector-effect="non-scaling-stroke"></path>
       </a>
       {{end}}
       {{range .ZIPs}}
-      <a href="{{if $.State.Code}}{{.ZIPURL}}{{else}}{{.StateURL}}{{end}}"
-         {{if not $.State.Code}}tabindex="-1"{{end}}
-         aria-label="{{if $.State.Code}}View ZIP {{.ZIP}}{{else}}Zoom to {{.State}}{{end}}: {{.InvoiceCount}} {{if eq .InvoiceCount 1}}invoice{{else}}invoices{{end}}"
-         class="map-zip{{if .Selected}} selected{{end}}">
-        <title>{{.State}} {{.ZIP}}: {{.InvoiceCount}} {{if eq .InvoiceCount 1}}invoice{{else}}invoices{{end}}, {{money .NetSales}} net sales</title>
+      <a href="{{.ZIPURL}}" aria-label="View ZIP {{.ZIP}}: {{groupedInt .InvoiceCount}} {{if eq .InvoiceCount 1}}invoice{{else}}invoices{{end}}"
+         class="map-zip{{if $.ZIP.ZIP}} selected{{end}}">
+        <title>{{.State}} {{.ZIP}}: {{groupedInt .InvoiceCount}} {{if eq .InvoiceCount 1}}invoice{{else}}invoices{{end}}, {{money .NetSales}} net sales</title>
         <circle cx="{{.X}}" cy="{{.Y}}" r="{{.HitRadius}}" fill="transparent"></circle>
         <circle class="map-dot" cx="{{.X}}" cy="{{.Y}}" r="{{.Radius}}" vector-effect="non-scaling-stroke"></circle>
       </a>
       {{end}}
     </svg>
     <figcaption class="muted">
-      {{if .State.Code}}Select a circle or a ZIP in the panel to see its invoices.{{else}}Select a state to zoom in, or choose a ZIP in the panel.{{end}}
-      <br>Points show approximate ZIP areas.
-      <br><strong>{{.OffMapCount}}</strong> {{if eq .OffMapCount 1}}filtered invoice is{{else}}filtered invoices are{{end}} off the map.
+      {{if .ZIP.ZIP}}The point shows the approximate ZIP area.
+      {{else if .State.Code}}Select a ZIP to view its invoices. Larger circles represent more invoices. The map shows the ZIPs on the current page.
+      {{else}}Darker states have more mapped invoices. Select a state to see its ZIPs.{{end}}
+      <br><strong>{{groupedInt .OffMapCount}}</strong> {{if eq .OffMapCount 1}}filtered invoice is{{else}}filtered invoices are{{end}} off the map.
       {{if .State.Code}}This count covers the full filtered report.{{else}}National totals include these invoices.{{end}}
     </figcaption>
   </figure>
 
   <section class="panel map-report" aria-labelledby="map-report-title">
     <h2 id="map-report-title">
-      {{if .ZIP.ZIP}}ZIP {{.ZIP.ZIP}} · {{.State.Name}}{{else if .State.Code}}{{.State.Name}}{{else}}All filtered invoices{{end}}
+      {{if .ZIP.ZIP}}ZIP {{.ZIP.ZIP}} · {{.State.Name}}{{else if .State.Code}}{{.State.Name}}{{else}}U.S. sales overview{{end}}
     </h2>
     <dl class="map-metrics">
-      <div><dt>Invoice count</dt><dd>{{len .Invoices}}</dd></div>
+      <div><dt>Invoice count</dt><dd>{{groupedInt .InvoiceCount}}</dd></div>
       <div><dt>Net sales</dt><dd>{{money .NetSales}}</dd></div>
     </dl>
 
-    {{if not .ZIP.ZIP}}
+    {{if not .State.Code}}
+    <h3>Mapped states</h3>
+    {{if .StateTotals}}
+    <div class="table-frame" tabindex="0" role="region" aria-label="Mapped states">
+      <table>
+        <thead><tr><th scope="col">State</th><th scope="col" class="number">Invoices</th><th scope="col" class="number">Net sales</th></tr></thead>
+        <tbody>
+          {{range .StateTotals}}
+          <tr>
+            <td><a href="{{.URL}}">{{.Name}}</a></td>
+            <td class="number">{{groupedInt .InvoiceCount}}</td>
+            <td class="number">{{money .NetSales}}</td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+    {{else}}
+    <p class="muted">No mapped states match the filters.</p>
+    {{end}}
+    {{else if not .ZIP.ZIP}}
     <h3>Mapped ZIPs</h3>
     {{if .ZIPs}}
     <div class="table-frame" tabindex="0" role="region" aria-label="Mapped ZIPs">
@@ -78,19 +97,19 @@
         <tbody>
           {{range .ZIPs}}
           <tr>
-            <td><a href="{{.ZIPURL}}">{{.ZIP}}</a> <small>{{.State}}</small></td>
-            <td class="number">{{.InvoiceCount}}</td>
+            <td><a href="{{.ZIPURL}}">{{.ZIP}}</a></td>
+            <td class="number">{{groupedInt .InvoiceCount}}</td>
             <td class="number">{{money .NetSales}}</td>
           </tr>
           {{end}}
         </tbody>
       </table>
     </div>
+    {{template "pagination" .Pager}}
     {{else}}
     <p class="muted">No mapped ZIPs match this selection.</p>
     {{end}}
-    {{end}}
-
+    {{else}}
     <h3>Matching invoices</h3>
     {{if .Invoices}}
     <div class="table-frame" tabindex="0" role="region" aria-label="Matching invoices">
@@ -105,7 +124,6 @@
             </td>
             <td>
               <a href="{{$.Sources.Selected.URL (printf "/customers/%s" (pathEscape .CustomerNo))}}">{{.BillToName}}</a>
-              {{if not .Mapped}}<br><small>Off map</small>{{end}}
             </td>
             <td class="number">{{money .SalesAmount}}</td>
           </tr>
@@ -113,8 +131,10 @@
         </tbody>
       </table>
     </div>
+    {{template "pagination" .Pager}}
     {{else}}
     <p class="muted">No invoices match this selection.</p>
+    {{end}}
     {{end}}
   </section>
 </div>

@@ -13,23 +13,24 @@ func TestSalesMap(t *testing.T) {
 	body := getPage(t, site, "/sales-map", http.StatusOK)
 	requireText(t, body, `aria-label="View Oregon"`, `aria-label="View Alaska"`, `aria-label="View Hawaii"`,
 		`<dt>Invoice count</dt><dd>8</dd>`, `<dt>Net sales</dt><dd>$335.00</dd>`,
-		`<strong>1</strong> filtered invoice is off the map`, `href="/invoices/000108"`,
-		`href="/sales-map?state=OR"`, `href="/sales-map?state=OR&amp;zip=97201">97201</a>`,
-		`OR 97201: 3 invoices, $193.00 net sales`, `ID 83702: 2 invoices, $60.00 net sales`)
-	if count := strings.Count(body, `class="map-dot"`); count != 4 {
-		t.Errorf("national map plotted %d circles, want four distinct mapped ZIPs", count)
-	}
-	excludeText(t, body, "ZgotmplZ")
+		`<strong>1</strong> filtered invoice is off the map`,
+		`href="/sales-map?state=OR">Oregon</a>`, `Oregon: 4 invoices, $218.00 net sales`,
+		`Idaho: 2 invoices, $60.00 net sales`)
+	excludeText(t, body, "ZgotmplZ", `href="/invoices/`, `class="map-dot"`)
 
 	body = getPage(t, site, "/sales-map?state=OR", http.StatusOK)
 	requireText(t, body, `<dt>Invoice count</dt><dd>4</dd>`, `<dt>Net sales</dt><dd>$218.00</dd>`,
-		`aria-label="View ZIP 97201: 3 invoices"`, `aria-label="View ZIP 97401: 1 invoice"`)
-	excludeText(t, body, `href="/invoices/000108"`, `href="/invoices/000104"`, `href="/invoices/000106"`, "ID 83702")
+		`aria-label="View ZIP 97201: 3 invoices"`, `aria-label="View ZIP 97401: 1 invoice"`,
+		`href="/sales-map?state=OR&amp;zip=97201">97201</a>`)
+	excludeText(t, body, `href="/invoices/`, "ID 83702")
 
 	body = getPage(t, site, "/sales-map?state=OR&zip=97201", http.StatusOK)
 	requireText(t, body, `<dt>Invoice count</dt><dd>3</dd>`, `<dt>Net sales</dt><dd>$193.00</dd>`,
 		`href="/invoices/000101"`, `href="/invoices/000102"`, `href="/invoices/000103"`, `href="/customers/00042"`)
 	excludeText(t, body, `href="/invoices/000107"`, `href="/invoices/000108"`)
+	if count := strings.Count(body, `class="map-dot"`); count != 1 {
+		t.Errorf("ZIP view plotted %d circles, want just the selected ZIP", count)
+	}
 
 	body = getPage(t, site, "/sales-map?state=OR&zip=97201&salesperson=riv&from=2026-05-09&to=2026-05-14", http.StatusOK)
 	requireText(t, body, `<dt>Invoice count</dt><dd>1</dd>`, `<dt>Net sales</dt><dd>$18.00</dd>`,

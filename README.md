@@ -14,9 +14,10 @@ Open [http://127.0.0.1:8080](http://127.0.0.1:8080). Press Ctrl+C to stop. The s
 
 ## Reporting filters
 
-- **Invoices** supports an exact customer or invoice number, a partial customer name, a partial salesperson name or number, and a complete case-insensitive SKU. The item filter sums matching lines; opening the document shows its full total and all lines. When an exported invoice number is reused, the report links include the ERP document type.
+- **Invoices** supports an exact customer or invoice number, a partial customer name, a partial salesperson name or number, and a complete case-insensitive SKU. Invoice lists show 50 at a time, newest first; the count and sales total include every match. The item filter sums matching lines; opening the document shows its full total and all lines. When an exported invoice number is reused, the report links include the ERP document type.
 - **Customer history** can be narrowed by ship-to address and inclusive dates. **Inactive customers** uses the latest purchase within the selected sales sources; credits, debit memos, and adjustments do not reset inactivity.
 - **Sales source** supports multiple selections, including **(Blank)**. Leaving all options unchecked shows all reportable sources. The selection carries across reports and map drill-downs. Linked documents appear once each even if both sources are selected. This is a reporting filter; account permissions are not yet implemented.
+- **Sales map** starts with a state overview shaded by mapped invoice count. A state shows 50 ZIPs at a time, ranked by invoice count, and a ZIP shows 50 invoices at a time. Paging the ZIP list or invoice list does not change the geographic totals. National totals still include invoices that cannot be mapped.
 
 ## Map data
 

@@ -23,6 +23,7 @@ var assets embed.FS
 
 var templates = template.Must(template.New("").Funcs(template.FuncMap{
 	"money":      money,
+	"groupedInt": groupedInt,
 	"unitPrice":  unitPrice,
 	"pathEscape": url.PathEscape,
 	"quantity":   quantity,
@@ -30,6 +31,7 @@ var templates = template.Must(template.New("").Funcs(template.FuncMap{
 
 // site serves the invoice explorer using the generated SQLite queries.
 type site struct {
+	db      *sql.DB
 	queries *salesdb.Queries
 }
 
@@ -41,6 +43,7 @@ type invoiceListPage struct {
 	Salesperson salesdb.Salesperson
 	Invoices    []salesdb.ListInvoicesRow
 	SalesTotal  int64
+	Pager       reportPage
 }
 
 // invoicePage holds the complete invoice and the source selection for its links.
@@ -79,9 +82,9 @@ type inactiveCustomersPage struct {
 	Customers []salesdb.ListInactiveCustomersRow
 }
 
-// NewHandler builds the reporting routes using queries supplied by the caller.
-func NewHandler(queries *salesdb.Queries) http.Handler {
-	s := site{queries: queries}
+// NewHandler builds the reporting routes using the caller's SQLite pool.
+func NewHandler(db *sql.DB) http.Handler {
+	s := site{db: db, queries: salesdb.New(db)}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.listInvoices)
 	mux.HandleFunc("GET /invoices/{invoice}", s.invoice)
@@ -155,23 +158,33 @@ func (s site) salesperson(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// showInvoices applies the selected sources, fills the page with matching
-// invoices, and sums their reported extensions.
+// showInvoices fetches one page of matching invoices with the totals for all
+// matches under the active filters.
 func (s site) showInvoices(w http.ResponseWriter, r *http.Request, page invoiceListPage) {
+	offset, ok := pageOffset(w, r)
+	if !ok {
+		return
+	}
 	sources, ok := s.reportSources(w, r)
 	if !ok {
 		return
 	}
 	page.Sources = sources
 	page.Filters.SalesSources = sources.Selected.sqlValue()
+	page.Filters.PageSize = reportPageSize
+	page.Filters.PageOffset = offset
 	invoices, err := s.queries.ListInvoices(r.Context(), page.Filters)
 	if err != nil {
 		serverError(w, err)
 		return
 	}
 	page.Invoices = invoices
-	for _, invoice := range invoices {
-		page.SalesTotal += invoice.SalesAmount
+	if len(invoices) > 0 {
+		page.Pager = paginate(r, offset, invoices[0].MatchCount)
+		page.SalesTotal = invoices[0].MatchSales
+	} else if offset > 0 {
+		http.Redirect(w, r, pageURL(r, 1), http.StatusFound)
+		return
 	}
 	render(w, "invoices.html", page)
 }
@@ -344,15 +357,36 @@ func serverError(w http.ResponseWriter, err error) {
 	http.Error(w, "Unable to load this page.", http.StatusInternalServerError)
 }
 
-// money formats signed USD cents without using floating point.
-func money(cents int64) string {
-	if cents < 0 {
-		return fmt.Sprintf("-$%d.%02d", -(cents / 100), -(cents % 100))
+// groupedInt formats a signed integer with comma-separated groups of three.
+func groupedInt(value int64) string {
+	digits := strconv.FormatInt(value, 10)
+	sign := ""
+	if strings.HasPrefix(digits, "-") {
+		sign, digits = "-", digits[1:]
 	}
-	return fmt.Sprintf("$%d.%02d", cents/100, cents%100)
+	if len(digits) <= 3 {
+		return sign + digits
+	}
+	var result strings.Builder
+	first := (len(digits)-1)%3 + 1
+	result.WriteString(sign)
+	result.WriteString(digits[:first])
+	for i := first; i < len(digits); i += 3 {
+		result.WriteByte(',')
+		result.WriteString(digits[i : i+3])
+	}
+	return result.String()
 }
 
-// unitPrice displays USD millionths without losing precision or padding prices past cents.
+// money formats signed USD cents with group separators without using floating point.
+func money(cents int64) string {
+	if cents < 0 {
+		return fmt.Sprintf("-$%s.%02d", groupedInt(-(cents / 100)), -(cents % 100))
+	}
+	return fmt.Sprintf("$%s.%02d", groupedInt(cents/100), cents%100)
+}
+
+// unitPrice displays grouped USD millionths without losing precision or padding prices past cents.
 func unitPrice(millionths int64) string {
 	const perCent = 10000
 	const perDollar = 100 * perCent
@@ -360,9 +394,9 @@ func unitPrice(millionths int64) string {
 		return money(millionths / perCent)
 	}
 	if millionths < 0 {
-		return strings.TrimRight(fmt.Sprintf("-$%d.%06d", -(millionths/perDollar), -(millionths%perDollar)), "0")
+		return strings.TrimRight(fmt.Sprintf("-$%s.%06d", groupedInt(-(millionths/perDollar)), -(millionths%perDollar)), "0")
 	}
-	return strings.TrimRight(fmt.Sprintf("$%d.%06d", millionths/perDollar, millionths%perDollar), "0")
+	return strings.TrimRight(fmt.Sprintf("$%s.%06d", groupedInt(millionths/perDollar), millionths%perDollar), "0")
 }
 
 // quantity formats signed thousandths without trailing zeros.

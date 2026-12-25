@@ -17,7 +17,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Fepozopo/bsc-sales/internal/salesdb"
 	"github.com/Fepozopo/bsc-sales/internal/web"
 	_ "modernc.org/sqlite" // Register the pure-Go SQLite driver with database/sql.
 )
@@ -57,7 +56,7 @@ func run(ctx context.Context, database string) (err error) {
 	if err != nil {
 		return err
 	}
-	handler := web.NewHandler(salesdb.New(db))
+	handler := web.NewHandler(db)
 	// Until sign-in exists, serve only loopback Host headers as well as binding
 	// to loopback. A browser visiting another hostname must not get these reports.
 	mux := http.NewServeMux()

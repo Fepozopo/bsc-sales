@@ -449,36 +449,46 @@ func (q *Queries) ListInvoiceLines(ctx context.Context, orderID int64) ([]ListIn
 }
 
 const listInvoices = `-- name: ListInvoices :many
+WITH matching AS (
 SELECT o.invoice_no, o.erp_invoice_type, o.invoice_date, o.customer_no, o.bill_to_name,
        s.salesperson_no, s.name AS salesperson_name, a.city, a.state, a.zip, a.country,
-       CAST(CASE WHEN CAST(?1 AS TEXT) = '' THEN o.invoice_total
+       CAST(CASE WHEN CAST(?3 AS TEXT) = '' THEN o.invoice_total
                  ELSE (SELECT SUM(l.extension_amount) FROM order_lines l
-                        WHERE l.order_id = o.order_id AND l.item_code = ?1 COLLATE NOCASE)
+                        WHERE l.order_id = o.order_id AND l.item_code = ?3 COLLATE NOCASE)
             END AS INTEGER) AS sales_amount
 FROM orders o
 JOIN salespeople s ON s.salesperson_no = o.salesperson_no
 JOIN ship_to_addresses a ON a.address_id = o.ship_to_address_id
-WHERE (CAST(?2 AS TEXT) = '' OR o.customer_no = ?2
-       OR o.invoice_no = ?2
-       OR instr(lower(o.bill_to_name), lower(?2)) > 0)
-  AND (CAST(?3 AS TEXT) = '' OR o.invoice_date >= ?3)
-  AND (CAST(?4 AS TEXT) = '' OR o.invoice_date <= ?4)
-  AND (CAST(?5 AS TEXT) = ''
-       OR instr(lower(o.salesperson_no), lower(?5)) > 0
-       OR instr(lower(s.name), lower(?5)) > 0)
-  AND (CAST(?6 AS TEXT) = '' OR o.salesperson_no = ?6)
-  AND (?1 = '' OR EXISTS (
-       SELECT 1 FROM order_lines l WHERE l.order_id = o.order_id AND l.item_code = ?1 COLLATE NOCASE
+WHERE (CAST(?4 AS TEXT) = '' OR o.customer_no = ?4
+       OR o.invoice_no = ?4
+       OR instr(lower(o.bill_to_name), lower(?4)) > 0)
+  AND (CAST(?5 AS TEXT) = '' OR o.invoice_date >= ?5)
+  AND (CAST(?6 AS TEXT) = '' OR o.invoice_date <= ?6)
+  AND (CAST(?7 AS TEXT) = ''
+       OR instr(lower(o.salesperson_no), lower(?7)) > 0
+       OR instr(lower(s.name), lower(?7)) > 0)
+  AND (CAST(?8 AS TEXT) = '' OR o.salesperson_no = ?8)
+  AND (?3 = '' OR EXISTS (
+       SELECT 1 FROM order_lines l WHERE l.order_id = o.order_id AND l.item_code = ?3 COLLATE NOCASE
   ))
   AND EXISTS (
       SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = o.order_id
-      AND (CAST(?7 AS TEXT) = ''
-           OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(?7, ''))))
-  )
-ORDER BY o.invoice_date DESC, o.invoice_no DESC, o.erp_invoice_type
+      AND (CAST(?9 AS TEXT) = ''
+           OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(?9, ''))))
+   )
+  AND (CAST(?10 AS TEXT) = ''
+       OR o.ship_to_address_id IN (SELECT value FROM json_each(NULLIF(?10, ''))))
+)
+SELECT matching.invoice_no, matching.erp_invoice_type, matching.invoice_date, matching.customer_no, matching.bill_to_name, matching.salesperson_no, matching.salesperson_name, matching.city, matching.state, matching.zip, matching.country, matching.sales_amount, COUNT(*) OVER () AS match_count,
+       CAST(SUM(sales_amount) OVER () AS INTEGER) AS match_sales
+FROM matching
+ORDER BY invoice_date DESC, invoice_no DESC, erp_invoice_type
+LIMIT ?2 OFFSET ?1
 `
 
 type ListInvoicesParams struct {
+	PageOffset    int64
+	PageSize      int64
 	Sku           string
 	Search        string
 	DateFrom      string
@@ -486,6 +496,7 @@ type ListInvoicesParams struct {
 	Salesperson   string
 	SalespersonNo string
 	SalesSources  string
+	ShipToIds     string
 }
 
 type ListInvoicesRow struct {
@@ -501,12 +512,17 @@ type ListInvoicesRow struct {
 	Zip             string
 	Country         string
 	SalesAmount     int64
+	MatchCount      int64
+	MatchSales      int64
 }
 
 // When filtering by SKU, only matching lines contribute to sales.
 // Sales sources are a JSON array; an empty parameter means all reportable sources.
+// Window totals cover every matching row, before the displayed page is selected.
 func (q *Queries) ListInvoices(ctx context.Context, arg ListInvoicesParams) ([]ListInvoicesRow, error) {
 	rows, err := q.db.QueryContext(ctx, listInvoices,
+		arg.PageOffset,
+		arg.PageSize,
 		arg.Sku,
 		arg.Search,
 		arg.DateFrom,
@@ -514,6 +530,7 @@ func (q *Queries) ListInvoices(ctx context.Context, arg ListInvoicesParams) ([]L
 		arg.Salesperson,
 		arg.SalespersonNo,
 		arg.SalesSources,
+		arg.ShipToIds,
 	)
 	if err != nil {
 		return nil, err
@@ -535,6 +552,80 @@ func (q *Queries) ListInvoices(ctx context.Context, arg ListInvoicesParams) ([]L
 			&i.Zip,
 			&i.Country,
 			&i.SalesAmount,
+			&i.MatchCount,
+			&i.MatchSales,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMapLocations = `-- name: ListMapLocations :many
+SELECT a.address_id, a.country, a.state, a.zip,
+       COUNT(*) AS invoice_count, CAST(SUM(o.invoice_total) AS INTEGER) AS net_sales
+FROM orders o
+JOIN salespeople s ON s.salesperson_no = o.salesperson_no
+JOIN ship_to_addresses a ON a.address_id = o.ship_to_address_id
+WHERE (CAST(?1 AS TEXT) = '' OR o.invoice_date >= ?1)
+  AND (CAST(?2 AS TEXT) = '' OR o.invoice_date <= ?2)
+  AND (CAST(?3 AS TEXT) = ''
+       OR instr(lower(o.salesperson_no), lower(?3)) > 0
+       OR instr(lower(s.name), lower(?3)) > 0)
+  AND EXISTS (
+      SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = o.order_id
+      AND (CAST(?4 AS TEXT) = ''
+           OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(?4, ''))))
+  )
+GROUP BY a.address_id
+`
+
+type ListMapLocationsParams struct {
+	DateFrom     string
+	DateTo       string
+	Salesperson  string
+	SalesSources string
+}
+
+type ListMapLocationsRow struct {
+	AddressID    int64
+	Country      string
+	State        string
+	Zip          string
+	InvoiceCount int64
+	NetSales     int64
+}
+
+// Return location totals instead of materializing an invoice list for the map.
+// Keep address IDs so ZIP drill-down can use the same geographic matches.
+func (q *Queries) ListMapLocations(ctx context.Context, arg ListMapLocationsParams) ([]ListMapLocationsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listMapLocations,
+		arg.DateFrom,
+		arg.DateTo,
+		arg.Salesperson,
+		arg.SalesSources,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListMapLocationsRow
+	for rows.Next() {
+		var i ListMapLocationsRow
+		if err := rows.Scan(
+			&i.AddressID,
+			&i.Country,
+			&i.State,
+			&i.Zip,
+			&i.InvoiceCount,
+			&i.NetSales,
 		); err != nil {
 			return nil, err
 		}

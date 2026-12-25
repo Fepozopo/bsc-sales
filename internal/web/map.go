@@ -1,8 +1,12 @@
 package web
 
 import (
+	"cmp"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log"
 	"math"
 	"net/http"
 	"net/url"
@@ -36,28 +40,29 @@ type mapZIP struct {
 // mapStateLink is a state outline with its filtered report link.
 type mapStateLink struct {
 	mapState
+	mapTotals
 	URL      string
 	Selected bool
+	Shade    int
 }
 
 // mapZIPReport contains the totals and navigation links for one plotted ZIP.
 type mapZIPReport struct {
 	mapZIP
-	InvoiceCount      int
-	NetSales          int64
+	mapTotals
 	Radius, HitRadius float64
-	StateURL, ZIPURL  string
-	Selected          bool
+	ZIPURL            string
 }
 
-// mapInvoice records whether a filtered invoice has a supported map location.
-type mapInvoice struct {
-	salesdb.ListInvoicesRow
-	Mapped bool
+// mapTotals holds the full count and signed sales for one geographic selection.
+type mapTotals struct {
+	InvoiceCount int64
+	NetSales     int64
 }
 
 // salesMapPage describes the map, controls, and invoice results at the current zoom level.
 type salesMapPage struct {
+	mapTotals
 	Title, ViewBox            string
 	Dates                     dateRange
 	Salesperson               string
@@ -66,10 +71,11 @@ type salesMapPage struct {
 	ZIP                       mapZIP
 	USURL, StateURL, ClearURL string
 	States                    []mapStateLink
+	StateTotals               []mapStateLink
 	ZIPs                      []mapZIPReport
-	Invoices                  []mapInvoice
-	NetSales                  int64
-	OffMapCount               int
+	Invoices                  []salesdb.ListInvoicesRow
+	OffMapCount               int64
+	Pager                     reportPage
 }
 
 var usGeography = loadMapGeography()
@@ -87,12 +93,17 @@ func loadMapGeography() mapGeography {
 	return geography
 }
 
-// salesMap serves a national, state, or ZIP report using the explorer's invoice filters.
+// salesMap serves state totals nationally, a page of ZIPs within a state, or
+// a page of invoice details within a ZIP, keeping totals over all matches.
 func (s site) salesMap(w http.ResponseWriter, r *http.Request) {
 	values := r.URL.Query()
 	dates, err := parseDateRange(values)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	offset, ok := pageOffset(w, r)
+	if !ok {
 		return
 	}
 	rep := strings.TrimSpace(values.Get("salesperson"))
@@ -124,7 +135,21 @@ func (s site) salesMap(w http.ResponseWriter, r *http.Request) {
 		page.ZIP = location
 	}
 
-	invoices, err := s.queries.ListInvoices(r.Context(), salesdb.ListInvoicesParams{
+	// Hold one read snapshot so an import cannot change totals between the map
+	// rollup and the ZIP's invoice query.
+	ctx := r.Context()
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	defer func() {
+		if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
+			log.Printf("close map read transaction: %v", err)
+		}
+	}()
+	queries := s.queries.WithTx(tx)
+	locations, err := queries.ListMapLocations(ctx, salesdb.ListMapLocationsParams{
 		DateFrom: dates.DateFrom, DateTo: dates.DateTo, Salesperson: rep,
 		SalesSources: sources.Selected.sqlValue(),
 	})
@@ -132,61 +157,131 @@ func (s site) salesMap(w http.ResponseWriter, r *http.Request) {
 		serverError(w, err)
 		return
 	}
-	page.populate(invoices)
+	states, addressIDs := page.summarize(locations)
+	var rows int64
+	if page.ZIP.ZIP != "" {
+		rows = page.InvoiceCount
+	} else if page.State.Code != "" {
+		rows = int64(len(page.ZIPs))
+	}
+	if offset > 0 && offset >= rows {
+		http.Redirect(w, r, pageURL(r, 1), http.StatusFound)
+		return
+	}
+	page.Pager = paginate(r, offset, rows)
+	if len(addressIDs) > 0 {
+		ids, _ := json.Marshal(addressIDs) // A slice of integers always encodes.
+		page.Invoices, err = queries.ListInvoices(ctx, salesdb.ListInvoicesParams{
+			DateFrom: dates.DateFrom, DateTo: dates.DateTo, Salesperson: rep,
+			SalesSources: sources.Selected.sqlValue(), ShipToIds: string(ids),
+			PageSize: reportPageSize, PageOffset: offset,
+		})
+		if err != nil {
+			serverError(w, err)
+			return
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		serverError(w, err)
+		return
+	}
+	if page.ZIP.ZIP == "" {
+		page.ZIPs = page.ZIPs[offset:page.Pager.Last]
+	}
+	page.plot(states)
 	render(w, "sales-map.html", page)
 }
 
-// populate builds the plotted aggregates and panel from the same filtered
-// invoices, keeping the national off-map count available at every zoom level.
-func (page *salesMapPage) populate(invoices []salesdb.ListInvoicesRow) {
-	totals := make(map[mapZIP]mapZIPReport)
-	for _, invoice := range invoices {
-		location, mapped := usGeography.location(invoice.Country, invoice.State, invoice.Zip)
+// summarize rolls filtered location counts into the selected geography, keeping
+// the national off-map count and the address IDs for invoice drill-down.
+func (page *salesMapPage) summarize(locations []salesdb.ListMapLocationsRow) (map[string]mapTotals, []int64) {
+	states := make(map[string]mapTotals)
+	zips := make(map[mapZIP]mapTotals)
+	var addressIDs []int64
+	for _, row := range locations {
+		location, mapped := usGeography.location(row.Country, row.State, row.Zip)
 		if !mapped {
-			page.OffMapCount++
+			page.OffMapCount += row.InvoiceCount
 		}
-		if page.State.Code != "" && location.State != page.State.Code {
+		if page.State.Code == "" {
+			page.InvoiceCount += row.InvoiceCount
+			page.NetSales += row.NetSales
+			if mapped {
+				total := states[location.State]
+				total.InvoiceCount += row.InvoiceCount
+				total.NetSales += row.NetSales
+				states[location.State] = total
+			}
 			continue
 		}
-		if mapped {
-			total := totals[location]
-			total.InvoiceCount++
-			total.NetSales += invoice.SalesAmount
-			totals[location] = total
-		}
-		if page.ZIP.ZIP != "" && location != page.ZIP {
+		if !mapped || location.State != page.State.Code {
 			continue
 		}
-		page.Invoices = append(page.Invoices, mapInvoice{ListInvoicesRow: invoice, Mapped: mapped})
-		page.NetSales += invoice.SalesAmount
+		if page.ZIP.ZIP != "" {
+			if location != page.ZIP {
+				continue
+			}
+			addressIDs = append(addressIDs, row.AddressID)
+		}
+		page.InvoiceCount += row.InvoiceCount
+		page.NetSales += row.NetSales
+		total := zips[location]
+		total.InvoiceCount += row.InvoiceCount
+		total.NetSales += row.NetSales
+		zips[location] = total
 	}
 
+	for point, total := range zips {
+		page.ZIPs = append(page.ZIPs, mapZIPReport{mapZIP: point, mapTotals: total})
+	}
+	slices.SortFunc(page.ZIPs, func(a, b mapZIPReport) int {
+		if rank := cmp.Compare(b.InvoiceCount, a.InvoiceCount); rank != 0 {
+			return rank
+		}
+		return cmp.Compare(a.ZIP, b.ZIP)
+	})
+	return states, addressIDs
+}
+
+// plot sets the viewport, styles state outlines, and sizes only the visible ZIP markers.
+func (page *salesMapPage) plot(states map[string]mapTotals) {
 	x, y, scale := usGeography.viewport(page.State)
 	width, height := usGeography.Width*scale, usGeography.Height*scale
 	page.ViewBox = fmt.Sprintf("%.2f %.2f %.2f %.2f", x, y, width, height)
+	var busiest int64
+	for _, total := range states {
+		busiest = max(busiest, total.InvoiceCount)
+	}
 	for _, state := range usGeography.States {
 		bounds := state.Bounds
 		if bounds[2] < x || bounds[0] > x+width || bounds[3] < y || bounds[1] > y+height {
 			continue
 		}
-		page.States = append(page.States, mapStateLink{
+		link := mapStateLink{
 			mapState: state, URL: mapURL(page.Dates, page.Salesperson, page.Sources.Selected, state.Code, ""),
-			Selected: state.Code == page.State.Code,
-		})
+			Selected:  state.Code == page.State.Code,
+			mapTotals: states[state.Code],
+		}
+		if link.InvoiceCount > 0 {
+			// The four shades distinguish quieter states even with a high-volume outlier.
+			link.Shade = 1 + int(3*math.Sqrt(float64(link.InvoiceCount)/float64(busiest)))
+			page.StateTotals = append(page.StateTotals, link)
+		}
+		page.States = append(page.States, link)
 	}
-
-	for location, total := range totals {
-		total.mapZIP = location
-		total.StateURL = mapURL(page.Dates, page.Salesperson, page.Sources.Selected, location.State, "")
-		total.ZIPURL = mapURL(page.Dates, page.Salesperson, page.Sources.Selected, location.State, location.ZIP)
-		total.Selected = location == page.ZIP
-		// An area proportional to invoice count needs a square-root radius.
-		// Scale both the dot and its click target to offset the state zoom.
-		total.Radius = 6 * math.Sqrt(float64(total.InvoiceCount)) * scale
-		total.HitRadius = max(total.Radius, 13*scale)
-		page.ZIPs = append(page.ZIPs, total)
+	slices.SortFunc(page.StateTotals, func(a, b mapStateLink) int {
+		if rank := cmp.Compare(b.InvoiceCount, a.InvoiceCount); rank != 0 {
+			return rank
+		}
+		return cmp.Compare(a.Name, b.Name)
+	})
+	for i := range page.ZIPs {
+		zip := &page.ZIPs[i]
+		zip.ZIPURL = mapURL(page.Dates, page.Salesperson, page.Sources.Selected, zip.State, zip.ZIP)
+		// Compress and cap the radius so a busy ZIP doesn't obscure its neighbors.
+		zip.Radius = min(16, 3+2*math.Log2(float64(zip.InvoiceCount))) * scale
+		zip.HitRadius = max(zip.Radius, 8*scale)
 	}
-	slices.SortFunc(page.ZIPs, func(a, b mapZIPReport) int { return strings.Compare(a.ZIP, b.ZIP) })
 }
 
 // location returns the projected ZCTA point only when the explicit U.S. ship-to

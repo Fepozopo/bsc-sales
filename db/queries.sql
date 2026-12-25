@@ -6,6 +6,8 @@ ORDER BY sales_source = '', sales_source;
 -- name: ListInvoices :many
 -- When filtering by SKU, only matching lines contribute to sales.
 -- Sales sources are a JSON array; an empty parameter means all reportable sources.
+-- Window totals cover every matching row, before the displayed page is selected.
+WITH matching AS (
 SELECT o.invoice_no, o.erp_invoice_type, o.invoice_date, o.customer_no, o.bill_to_name,
        s.salesperson_no, s.name AS salesperson_name, a.city, a.state, a.zip, a.country,
        CAST(CASE WHEN CAST(sqlc.arg(sku) AS TEXT) = '' THEN o.invoice_total
@@ -31,8 +33,35 @@ WHERE (CAST(sqlc.arg(search) AS TEXT) = '' OR o.customer_no = sqlc.arg(search)
       SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = o.order_id
       AND (CAST(sqlc.arg(sales_sources) AS TEXT) = ''
            OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(sqlc.arg(sales_sources), ''))))
+   )
+  AND (CAST(sqlc.arg(ship_to_ids) AS TEXT) = ''
+       OR o.ship_to_address_id IN (SELECT value FROM json_each(NULLIF(sqlc.arg(ship_to_ids), ''))))
+)
+SELECT matching.*, COUNT(*) OVER () AS match_count,
+       CAST(SUM(sales_amount) OVER () AS INTEGER) AS match_sales
+FROM matching
+ORDER BY invoice_date DESC, invoice_no DESC, erp_invoice_type
+LIMIT sqlc.arg(page_size) OFFSET sqlc.arg(page_offset);
+
+-- name: ListMapLocations :many
+-- Return location totals instead of materializing an invoice list for the map.
+-- Keep address IDs so ZIP drill-down can use the same geographic matches.
+SELECT a.address_id, a.country, a.state, a.zip,
+       COUNT(*) AS invoice_count, CAST(SUM(o.invoice_total) AS INTEGER) AS net_sales
+FROM orders o
+JOIN salespeople s ON s.salesperson_no = o.salesperson_no
+JOIN ship_to_addresses a ON a.address_id = o.ship_to_address_id
+WHERE (CAST(sqlc.arg(date_from) AS TEXT) = '' OR o.invoice_date >= sqlc.arg(date_from))
+  AND (CAST(sqlc.arg(date_to) AS TEXT) = '' OR o.invoice_date <= sqlc.arg(date_to))
+  AND (CAST(sqlc.arg(salesperson) AS TEXT) = ''
+       OR instr(lower(o.salesperson_no), lower(sqlc.arg(salesperson))) > 0
+       OR instr(lower(s.name), lower(sqlc.arg(salesperson))) > 0)
+  AND EXISTS (
+      SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = o.order_id
+      AND (CAST(sqlc.arg(sales_sources) AS TEXT) = ''
+           OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(sqlc.arg(sales_sources), ''))))
   )
-ORDER BY o.invoice_date DESC, o.invoice_no DESC, o.erp_invoice_type;
+GROUP BY a.address_id;
 
 -- name: GetSalesperson :one
 SELECT salesperson_no, name

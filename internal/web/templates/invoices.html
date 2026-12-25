@@ -37,7 +37,7 @@
 
 <section aria-label="Results">
   <div class="summary">
-    <p>{{len .Invoices}} {{if eq (len .Invoices) 1}}invoice{{else}}invoices{{end}}</p>
+    <p>{{groupedInt .Pager.Total}} {{if eq .Pager.Total 1}}invoice{{else}}invoices{{end}}</p>
     <p>{{if .Filters.Sku}}Matching item sales{{else}}Total sales{{end}} <strong>{{money .SalesTotal}}</strong></p>
   </div>
   {{if .Invoices}}
@@ -65,6 +65,7 @@
       </tbody>
     </table>
   </div>
+  {{template "pagination" .Pager}}
   {{else}}
   <div class="panel empty">
     {{if .Salesperson.SalespersonNo}}

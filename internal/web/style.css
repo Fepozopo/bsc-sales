@@ -74,6 +74,7 @@ button:hover { background: #064b48; }
 .summary { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .4rem 1rem; margin-block: 1.25rem .65rem; }
 .summary p { margin: 0; }
 .summary strong { margin-left: .4rem; color: var(--accent); font-size: 1.2rem; }
+.pagination { display: flex; flex-wrap: wrap; gap: .5rem 1rem; margin-top: .75rem; }
 .empty h2 { margin-top: 0; }
 .metadata { display: flex; flex-wrap: wrap; gap: 1rem 2rem; }
 dt { color: var(--muted); font-size: .85rem; font-weight: 650; }
@@ -106,6 +107,10 @@ tfoot td { font-weight: 750; }
 .sales-map { display: block; width: 100%; height: auto; background: #eff6f8; border-radius: .35rem; }
 .map-figure figcaption { margin-top: .65rem; font-size: .9rem; }
 .map-state path { fill: #dfebe9; stroke: #718d93; stroke-width: 1; }
+.map-state[data-shade="1"] path { fill: #c1e1d9; }
+.map-state[data-shade="2"] path { fill: #88c3b8; }
+.map-state[data-shade="3"] path { fill: #489a8d; }
+.map-state[data-shade="4"] path { fill: #087169; }
 .map-state.selected path { fill: #c9e3dd; stroke: var(--accent); stroke-width: 1.5; }
 .map-state:hover path, .map-state:focus-visible path { fill: #a9d1c9; stroke: var(--ink); stroke-width: 1.5; }
 .map-dot { fill: #0c756b; fill-opacity: .82; stroke: #fff; stroke-width: 1; }

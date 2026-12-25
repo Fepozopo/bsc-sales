@@ -45,6 +45,16 @@
 </html>
 {{end}}
 
+{{define "pagination"}}
+  {{if or .PreviousURL .NextURL}}
+  <nav class="pagination" aria-label="Pagination">
+    <span>Showing {{groupedInt .First}}–{{groupedInt .Last}} of {{groupedInt .Total}}</span>
+    {{if .PreviousURL}}<a href="{{.PreviousURL}}" rel="prev">Previous</a>{{end}}
+    {{if .NextURL}}<a href="{{.NextURL}}" rel="next">Next</a>{{end}}
+  </nav>
+  {{end}}
+{{end}}
+
 {{define "address"}}{{.Address1}}{{if .Address2}}, {{.Address2}}{{end}}{{if .Address3}}, {{.Address3}}{{end}}, {{.City}}, {{.State}} {{.Zip}}, {{.Country}}{{end}}
 
 {{define "date-fields"}}
