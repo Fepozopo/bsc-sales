@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"path/filepath"
@@ -86,12 +87,52 @@ func auditHistory(ctx context.Context, db *sql.DB) (*History, error) {
 
 // stage writes normalized invoices and lines to scratch storage and calculates
 // each total after the entire batch has been read, including cross-file lines.
-func stage(ctx context.Context, db *sql.DB, scratch string, paths []string, o Options, report *Report) error {
+// It returns database, workbook, and cleanup errors.
+func stage(ctx context.Context, db *sql.DB, scratch string, paths []string, o Options, report *Report) (err error) {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() {
+		// The transaction may already have committed or rolled back on cancellation.
+		if rollbackErr := tx.Rollback(); rollbackErr != nil && !errors.Is(rollbackErr, sql.ErrTxDone) {
+			err = errors.Join(err, fmt.Errorf("roll back workbook staging: %w", rollbackErr))
+		}
+	}()
+	if err := stageWorkbooks(ctx, tx, scratch, paths, o, report); err != nil {
+		return err
+	}
+	if report.ErrorCount != 0 {
+		return nil
+	}
+	var mixedLayouts bool
+	if err := tx.QueryRowContext(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM staged_documents GROUP BY batch, invoice_no
+			HAVING min(erp_invoice_type) = '' AND max(erp_invoice_type) <> ''
+		)
+	`).Scan(&mixedLayouts); err != nil {
+		return fmt.Errorf("check legacy invoice overlap: %w", err)
+	}
+	if mixedLayouts {
+		report.addIssue(Sheet{}, 0, "invoice number occurs in both a legacy and revised layout in the same batch")
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE invoices SET total = (
+			SELECT SUM(extension) FROM lines
+			WHERE lines.batch = invoices.batch AND lines.document_key = invoices.document_key
+		)
+	`); err != nil {
+		return fmt.Errorf("calculate invoice totals: %w", err)
+	}
+	return tx.Commit()
+}
+
+// stageWorkbooks streams baseline and incoming workbooks into tx, recording
+// validation issues in report. It closes its statements before the caller can
+// commit, so a statement close failure can still block the batch.
+func stageWorkbooks(ctx context.Context, tx *sql.Tx, scratch string, paths []string, o Options, report *Report) (err error) {
 	// A conditional upsert rejects conflicting headers but lets one populated
 	// bill-to snapshot replace an entirely blank one, regardless of line order.
 	invoice, err := tx.PrepareContext(ctx, `
@@ -104,14 +145,22 @@ func stage(ctx context.Context, db *sql.DB, scratch string, paths []string, o Op
 	if err != nil {
 		return err
 	}
-	defer invoice.Close()
+	defer func() {
+		if closeErr := invoice.Close(); closeErr != nil {
+			err = errors.Join(err, fmt.Errorf("close staging invoice statement: %w", closeErr))
+		}
+	}()
 	line, err := tx.PrepareContext(ctx, `
 		INSERT INTO lines(batch, document_key, line, extension) VALUES (?, ?, ?, ?)
 	`)
 	if err != nil {
 		return err
 	}
-	defer line.Close()
+	defer func() {
+		if closeErr := line.Close(); closeErr != nil {
+			err = errors.Join(err, fmt.Errorf("close staging line statement: %w", closeErr))
+		}
+	}()
 
 	for batch, files := range [2][]string{o.Baseline, paths} {
 		for _, path := range files {
@@ -145,31 +194,7 @@ func stage(ctx context.Context, db *sql.DB, scratch string, paths []string, o Op
 			}
 		}
 	}
-	if report.ErrorCount != 0 {
-		return nil
-	}
-	var mixedLayouts bool
-	if err := tx.QueryRowContext(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM staged_documents GROUP BY batch, invoice_no
-			HAVING min(erp_invoice_type) = '' AND max(erp_invoice_type) <> ''
-		)
-	`).Scan(&mixedLayouts); err != nil {
-		return fmt.Errorf("check legacy invoice overlap: %w", err)
-	}
-	if mixedLayouts {
-		report.addIssue(Sheet{}, 0, "invoice number occurs in both a legacy and revised layout in the same batch")
-		return nil
-	}
-	if _, err := tx.ExecContext(ctx, `
-		UPDATE invoices SET total = (
-			SELECT SUM(extension) FROM lines
-			WHERE lines.batch = invoices.batch AND lines.document_key = invoices.document_key
-		)
-	`); err != nil {
-		return fmt.Errorf("calculate invoice totals: %w", err)
-	}
-	return tx.Commit()
+	return nil
 }
 
 // differingFields lists canonical labels whose staged invoice values differ.
@@ -200,6 +225,7 @@ func differingFields(first, next, firstBill, nextBill string) (string, error) {
 
 // compare reads both staged batches, comparing full normalized headers and the
 // multiplicity of every normalized line, independent of the source row order.
+// It returns an error if the comparison or its read-only connection cleanup fails.
 func compare(ctx context.Context, dbPath string) (*Comparison, error) {
 	path, err := filepath.Abs(dbPath)
 	if err != nil {
@@ -211,7 +237,6 @@ func compare(ctx context.Context, dbPath string) (*Comparison, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer db.Close()
 	var c Comparison
 	err = db.QueryRowContext(ctx, `
 		WITH overlap AS (
@@ -257,7 +282,13 @@ func compare(ctx context.Context, dbPath string) (*Comparison, error) {
 		&c.ZeroTotal, &c.BlankSalesSource, &c.BlankShipToCountry,
 	)
 	if err != nil {
-		return nil, fmt.Errorf("compare staged invoices: %w", err)
+		err = fmt.Errorf("compare staged invoices: %w", err)
+	}
+	if closeErr := db.Close(); closeErr != nil {
+		err = errors.Join(err, fmt.Errorf("close staging comparison database: %w", closeErr))
+	}
+	if err != nil {
+		return nil, err
 	}
 	return &c, nil
 }

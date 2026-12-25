@@ -1,9 +1,10 @@
 /**
- * Converts the pinned U.S. Atlas TopoJSON to local SVG paths and projects the
- * approximate ZIP points used by the synthetic fixtures. Takes the Atlas JSON
- * filename as its argument and writes the projected map data to stdout.
+ * Converts the pinned U.S. Atlas TopoJSON to SVG paths and projects the DataHub
+ * ZCTA internal points. Takes the Atlas JSON and ZCTA CSV filenames, in that
+ * order, and writes the projected map data to stdout.
  */
 import { readFileSync } from "node:fs";
+import { csvParse } from "d3-dsv";
 import { geoAlbersUsa, geoPath } from "d3-geo";
 import { feature } from "topojson-client";
 
@@ -19,7 +20,8 @@ const postalCodes = new Map(Array.from(codes.matchAll(/(\d{2}) ([A-Z]{2})/g), ([
 const atlas = JSON.parse(readFileSync(process.argv[2], "utf8"));
 const width = 975;
 const height = 610;
-// Use the Atlas projection, including Alaska and Hawaii insets, for paths and points.
+// D3's composite Albers projection aligns the state paths and points,
+// including Alaska and Hawaii insets.
 const project = geoAlbersUsa().scale(1300).translate([width / 2, height / 2]);
 const path = geoPath(project).digits(1);
 
@@ -35,14 +37,17 @@ const states = feature(atlas, atlas.objects.states).features
     path: path(state),
     bounds: path.bounds(state).flat().map(round),
   }));
-const zips = [
-  ["OR", "97201", "Portland", -122.692, 45.509],
-  ["OR", "97401", "Eugene", -123.083, 44.064],
-  ["ID", "83702", "Boise", -116.207, 43.630],
-  ["VT", "05401", "Burlington", -73.220, 44.475],
-].map(([state, zip, city, longitude, latitude]) => {
-  const [x, y] = project([longitude, latitude]).map(round);
-  return JSON.stringify({ state, zip, city, x, y });
-});
+const supportedStates = new Set(postalCodes.values());
+// Parse CSV with quoting support and leave ZIP values as strings to retain leading zeros.
+const zctas = csvParse(readFileSync(process.argv[3], "utf8"));
+const zips = [];
+for (const { zcta, state, longitude, latitude } of zctas) {
+  // Outside the map's supported states there are no outlines or state drill-downs.
+  if (!supportedStates.has(state)) continue;
+  const point = project([Number(longitude), Number(latitude)]);
+  if (point === null) continue;
+  const [x, y] = point.map(round);
+  zips.push(`${JSON.stringify(zcta)}:${JSON.stringify({ state, x, y })}`);
+}
 
-console.log(`{"width":${width},"height":${height},"states":[\n${states.join(",\n")}\n],"zips":[\n${zips.join(",\n")}\n]}`);
+console.log(`{"width":${width},"height":${height},"states":[\n${states.join(",\n")}\n],"zips":{\n${zips.join(",\n")}\n}}`);

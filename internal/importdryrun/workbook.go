@@ -20,6 +20,7 @@ const (
 
 // readWorkbook validates the package, then streams all populated worksheets to write.
 // Excelize supplies raw cell values and spills large XML parts into private scratch storage.
+// Cleanup errors are preserved alongside any read error.
 func readWorkbook(
 	ctx context.Context, path, scratch string, o Options, baseline bool, report *Report,
 	write func(Sheet, int, normalizedLine) error,
@@ -30,7 +31,12 @@ func readWorkbook(
 		report.addIssue(source, 0, "cannot open workbook")
 		return nil
 	}
-	defer input.Close()
+	defer func() {
+		if closeErr := input.Close(); closeErr != nil {
+			// File errors can include the private input path.
+			err = errors.Join(err, errors.New("cannot close workbook input file"))
+		}
+	}()
 	info, err := input.Stat()
 	if err != nil || !info.Mode().IsRegular() || info.Size() > workbookLimit {
 		report.addIssue(source, 0, "expected a regular workbook file within the size limit")
@@ -160,13 +166,18 @@ func checkWorkbookXML(ctx context.Context, archive *zip.Reader) error {
 	return nil
 }
 
-// checkXMLPart streams one OOXML part and rejects formulas in data-only worksheets.
-func checkXMLPart(ctx context.Context, part *zip.File) error {
+// checkXMLPart streams one OOXML part, rejects formulas in data-only worksheets,
+// and returns any XML or decompressor cleanup error.
+func checkXMLPart(ctx context.Context, part *zip.File) (err error) {
 	reader, err := part.Open()
 	if err != nil {
 		return errors.New("cannot decompress workbook XML")
 	}
-	defer reader.Close()
+	defer func() {
+		if closeErr := reader.Close(); closeErr != nil {
+			err = errors.Join(err, errors.New("cannot close workbook XML reader"))
+		}
+	}()
 	decoder := xml.NewDecoder(reader)
 	worksheet := strings.HasPrefix(part.Name, "xl/worksheets/")
 	for {

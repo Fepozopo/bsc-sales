@@ -186,14 +186,19 @@ func TestCustomerHistory(t *testing.T) {
 	getPage(t, site, "/customers/42", http.StatusNotFound)
 }
 
-// testSite creates the same migrated, seeded SQLite database used by the demo.
+// testSite returns a handler backed by a seeded SQLite database and registers
+// database cleanup with the test.
 func testSite(t *testing.T) http.Handler {
 	t.Helper()
 	db, err := openDemoDB(t.Context(), t.TempDir(), "../../db/migrations")
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { db.Close() })
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Errorf("close test database: %v", err)
+		}
+	})
 	return newSite(salesdb.New(db))
 }
 

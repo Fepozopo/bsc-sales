@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"log"
 	"os"
 	"os/signal"
 	"strconv"
@@ -20,12 +21,16 @@ func main() {
 	os.Exit(run())
 }
 
-// run parses local input, writes the redacted report as JSON and returns an exit code.
+// run parses local input, reports usage or writes a redacted JSON report, and
+// returns an exit code.
 func run() int {
 	o := importdryrun.Options{ValueColumns: make(map[string]int)}
 	var commit bool
 	flag.Usage = func() {
-		fmt.Fprintln(flag.CommandLine.Output(), "Usage: import-dry-run [options] incoming.xlsx [more.xlsx ...]")
+		if _, err := fmt.Fprintln(flag.CommandLine.Output(), "Usage: import-dry-run [options] incoming.xlsx [more.xlsx ...]"); err != nil {
+			log.Printf("write import usage: %v", err)
+			return
+		}
 		flag.PrintDefaults()
 	}
 	flag.StringVar(&o.TempDir, "temp-dir", "", "parent directory for private scratch files (default: system temp)")

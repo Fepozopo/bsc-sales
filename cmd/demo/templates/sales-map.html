@@ -45,7 +45,7 @@
          {{if not $.State.Code}}tabindex="-1"{{end}}
          aria-label="{{if $.State.Code}}View ZIP {{.ZIP}}{{else}}Zoom to {{.State}}{{end}}: {{.InvoiceCount}} {{if eq .InvoiceCount 1}}invoice{{else}}invoices{{end}}"
          class="map-zip{{if .Selected}} selected{{end}}">
-        <title>{{.City}} {{.ZIP}}: {{.InvoiceCount}} {{if eq .InvoiceCount 1}}invoice{{else}}invoices{{end}}, {{money .NetSales}} net sales</title>
+        <title>{{.State}} {{.ZIP}}: {{.InvoiceCount}} {{if eq .InvoiceCount 1}}invoice{{else}}invoices{{end}}, {{money .NetSales}} net sales</title>
         <circle cx="{{.X}}" cy="{{.Y}}" r="{{.HitRadius}}" fill="transparent"></circle>
         <circle class="map-dot" cx="{{.X}}" cy="{{.Y}}" r="{{.Radius}}" vector-effect="non-scaling-stroke"></circle>
       </a>
@@ -53,6 +53,7 @@
     </svg>
     <figcaption class="muted">
       {{if .State.Code}}Select a circle or a ZIP in the panel to see its invoices.{{else}}Select a state to zoom in, or choose a ZIP in the panel.{{end}}
+      <br>Points show approximate ZIP areas.
       <br><strong>{{.OffMapCount}}</strong> {{if eq .OffMapCount 1}}filtered invoice is{{else}}filtered invoices are{{end}} off the map.
       {{if .State.Code}}This count covers the full filtered report.{{else}}National totals include these invoices.{{end}}
     </figcaption>
@@ -60,7 +61,7 @@
 
   <section class="panel map-report" aria-labelledby="map-report-title">
     <h2 id="map-report-title">
-      {{if .ZIP.ZIP}}ZIP {{.ZIP.ZIP}} · {{.ZIP.City}}, {{.ZIP.State}}{{else if .State.Code}}{{.State.Name}}{{else}}All filtered invoices{{end}}
+      {{if .ZIP.ZIP}}ZIP {{.ZIP.ZIP}} · {{.State.Name}}{{else if .State.Code}}{{.State.Name}}{{else}}All filtered invoices{{end}}
     </h2>
     <dl class="map-metrics">
       <div><dt>Invoice count</dt><dd>{{len .Invoices}}</dd></div>
@@ -76,7 +77,7 @@
         <tbody>
           {{range .ZIPs}}
           <tr>
-            <td><a href="{{.ZIPURL}}">{{.ZIP}}</a> <small>{{.City}}, {{.State}}</small></td>
+            <td><a href="{{.ZIPURL}}">{{.ZIP}}</a> <small>{{.State}}</small></td>
             <td class="number">{{.InvoiceCount}}</td>
             <td class="number">{{money .NetSales}}</td>
           </tr>

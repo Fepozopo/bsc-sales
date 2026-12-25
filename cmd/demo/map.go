@@ -12,12 +12,12 @@ import (
 	"github.com/Fepozopo/bsc-sales/internal/salesdb"
 )
 
-// mapGeography contains the state outlines and approximate demo ZIP points in
-// the same projected coordinate space.
+// mapGeography contains the state outlines and Census ZCTA points in the same
+// projected coordinate space. ZIPs are indexed by five-digit code.
 type mapGeography struct {
 	Width, Height float64
 	States        []mapState
-	ZIPs          []mapZIP
+	ZIPs          map[string]mapZIP
 }
 
 // mapState holds a postal code, state name, and projected SVG outline and bounds.
@@ -27,9 +27,10 @@ type mapState struct {
 }
 
 // mapZIP identifies a supported state and ZIP pair and its display position.
+// The ZIP is supplied by the lookup key rather than repeated in the asset.
 type mapZIP struct {
-	State, ZIP, City string
-	X, Y             float64
+	State, ZIP string
+	X, Y       float64
 }
 
 // mapStateLink is a state outline with its filtered report link.
@@ -182,8 +183,8 @@ func (page *salesMapPage) populate(invoices []salesdb.ListInvoicesRow) {
 	slices.SortFunc(page.ZIPs, func(a, b mapZIPReport) int { return strings.Compare(a.ZIP, b.ZIP) })
 }
 
-// location returns the plotted point for a known U.S. state and five-digit
-// ZIP, accepting both forms of ZIP+4 without using the ZIP to infer country.
+// location returns the projected ZCTA point only when the explicit U.S. ship-to
+// country and historical state match. It accepts both forms of ZIP+4.
 func (geography mapGeography) location(country, state, postal string) (mapZIP, bool) {
 	if !strings.EqualFold(strings.TrimSpace(country), "US") {
 		return mapZIP{}, false
@@ -198,12 +199,12 @@ func (geography mapGeography) location(country, state, postal string) (mapZIP, b
 		return mapZIP{}, false
 	}
 	state = strings.ToUpper(strings.TrimSpace(state))
-	for _, location := range geography.ZIPs {
-		if location.ZIP == zip && location.State == state {
-			return location, true
-		}
+	location, ok := geography.ZIPs[zip]
+	if !ok || location.State != state {
+		return mapZIP{}, false
 	}
-	return mapZIP{}, false
+	location.ZIP = zip
+	return location, true
 }
 
 // viewport returns a padded viewBox origin and scale for the selected state

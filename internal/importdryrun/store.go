@@ -28,6 +28,7 @@ type auditSource struct {
 
 // loadTarget previews against the target read-only, then optionally commits under
 // a new write lock. The source workbooks are never reopened after confirmation.
+// It reports cleanup errors without changing whether the batch was committed.
 func loadTarget(ctx context.Context, target Target, stagePath string, report *Report, started time.Time) error {
 	db, err := openTarget(ctx, target.Path, stagePath, false)
 	if err != nil {
@@ -52,12 +53,19 @@ func loadTarget(ctx context.Context, target Target, stagePath string, report *Re
 	if err != nil {
 		return err
 	}
-	defer db.Close()
-	return commitTarget(ctx, db, report, started)
+	err = commitTarget(ctx, db, report, started)
+	if closeErr := db.Close(); closeErr != nil {
+		if report.Committed {
+			return fmt.Errorf("batch committed, but closing the target database failed: %w", closeErr)
+		}
+		err = errors.Join(err, fmt.Errorf("close target database: %w", closeErr))
+	}
+	return err
 }
 
 // openTarget attaches the validated staging database in read-only mode. The write
 // connection uses BEGIN IMMEDIATE so the conflict check and insert share a write lock.
+// The caller owns the returned pool; an attach failure closes it before returning.
 func openTarget(ctx context.Context, filename, staging string, write bool) (*sql.DB, error) {
 	mode := "mode=ro"
 	if write {
@@ -74,7 +82,9 @@ func openTarget(ctx context.Context, filename, staging string, write bool) (*sql
 	}
 	db.SetMaxOpenConns(1)
 	if err := attachStage(ctx, db, staging); err != nil {
-		db.Close()
+		if closeErr := db.Close(); closeErr != nil {
+			err = errors.Join(err, fmt.Errorf("close target database after attach failure: %w", closeErr))
+		}
 		return nil, err
 	}
 	return db, nil
@@ -200,13 +210,19 @@ func commitTarget(ctx context.Context, db *sql.DB, report *Report, started time.
 	return nil
 }
 
-// writeInvoices holds the write lock from the conflict recheck through commit.
-func writeInvoices(ctx context.Context, db *sql.DB, report *Report, audit batchAudit) error {
+// writeInvoices holds the write lock from the conflict recheck through commit
+// and returns any rollback failure along with the import error.
+func writeInvoices(ctx context.Context, db *sql.DB, report *Report, audit batchAudit) (err error) {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() {
+		// The transaction may already have committed or rolled back on cancellation.
+		if rollbackErr := tx.Rollback(); rollbackErr != nil && !errors.Is(rollbackErr, sql.ErrTxDone) {
+			err = errors.Join(err, fmt.Errorf("roll back invoice batch: %w", rollbackErr))
+		}
+	}()
 	c, err := compareTarget(ctx, tx)
 	if err != nil {
 		return err

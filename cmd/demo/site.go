@@ -270,7 +270,8 @@ func (s site) customer(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// render buffers an HTML page so template errors can return a clean HTTP 500.
+// render buffers the named template with its data so template errors can return
+// a clean HTTP 500. It logs write errors after handing the response to HTTP.
 func render(w http.ResponseWriter, name string, data any) {
 	var body bytes.Buffer
 	if err := templates.ExecuteTemplate(&body, name, data); err != nil {
@@ -278,7 +279,10 @@ func render(w http.ResponseWriter, name string, data any) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	body.WriteTo(w)
+	if _, err := body.WriteTo(w); err != nil {
+		// The client may already have received part of the page.
+		log.Printf("write demo template %s: %v", name, err)
+	}
 }
 
 // serverError logs internal errors and serves a short, generic response.

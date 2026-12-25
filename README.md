@@ -26,15 +26,16 @@ Open [http://127.0.0.1:8080](http://127.0.0.1:8080). Press Ctrl+C to stop. Each 
 
 ## Demo map data
 
-The map runs locally without any external browser requests. State outlines come from [U.S. Atlas v3.0.1](https://github.com/topojson/us-atlas/tree/v3.0.1), which redistributes 2017 Census cartographic boundaries. The [license](cmd/demo/mapdata/LICENSE-us-atlas) is included. ZIP points are approximate locations for the demo fixtures and are not a production ZIP database.
+The map runs locally without any external browser requests. State outlines come from [U.S. Atlas v3.0.1](https://github.com/topojson/us-atlas/tree/v3.0.1), which redistributes 2017 Census cartographic boundaries. The [license](cmd/demo/mapdata/LICENSE-us-atlas) is included. ZIP points come from the local [DataHub ZCTA snapshot](reference/geography/zcta.csv), version `2026.0.0`, derived from the U.S. Census Bureau's public-domain 2026 Gazetteer and 2020 ZCTA-to-county relationship file. Each point represents an approximate ZIP area, and the map only plots a historical U.S. ship-to with a matching state and ZIP5.
 
 To regenerate the checked-in SVG paths and points from the same sources, use Node.js and npm:
 
 ```sh
 work="$(mktemp -d)"
-npm install --prefix "$work" d3-geo@3.1.1 topojson-client@3.1.0 us-atlas@3.0.1
+npm install --prefix "$work" d3-dsv@3.0.1 d3-geo@3.1.1 topojson-client@3.1.0 us-atlas@3.0.1
 cp cmd/demo/mapdata/generate.mjs "$work/"
-node "$work/generate.mjs" "$work/node_modules/us-atlas/states-10m.json" > cmd/demo/mapdata/us.json
+node "$work/generate.mjs" "$work/node_modules/us-atlas/states-10m.json" \
+  reference/geography/zcta.csv > cmd/demo/mapdata/us.json
 ```
 
 ## Development checks

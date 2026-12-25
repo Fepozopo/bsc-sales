@@ -36,19 +36,28 @@ func main() {
 	}
 }
 
-// run gives the server a private, disposable directory and listens on IPv4 loopback.
-func run(ctx context.Context) error {
+// run serves the demo on IPv4 loopback until cancellation and returns any server
+// or database cleanup errors.
+func run(ctx context.Context) (err error) {
 	dir, err := os.MkdirTemp("", "bsc-sales-demo-")
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(dir)
+	defer func() {
+		if removeErr := os.RemoveAll(dir); removeErr != nil {
+			err = errors.Join(err, fmt.Errorf("remove demo directory: %w", removeErr))
+		}
+	}()
 
 	db, err := openDemoDB(ctx, dir, "db/migrations")
 	if err != nil {
 		return err
 	}
-	defer db.Close()
+	defer func() {
+		if closeErr := db.Close(); closeErr != nil {
+			err = errors.Join(err, fmt.Errorf("close demo database: %w", closeErr))
+		}
+	}()
 
 	listener, err := net.Listen("tcp4", demoAddress)
 	if err != nil {
@@ -77,7 +86,7 @@ func run(ctx context.Context) error {
 }
 
 // openDemoDB migrates and seeds a new SQLite file in dir and returns its open pool.
-// The caller owns the directory and closes the pool before removing it.
+// It closes the pool if seeding fails; otherwise the caller owns the pool and directory.
 func openDemoDB(ctx context.Context, dir, migrations string) (*sql.DB, error) {
 	path := filepath.Join(dir, "demo.sqlite")
 	// Exclusive creation makes an existing database an error before Goose can open it.
@@ -102,14 +111,18 @@ func openDemoDB(ctx context.Context, dir, migrations string) (*sql.DB, error) {
 		return nil, err
 	}
 	if err := seedDemo(ctx, db); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("seed demo database: %w", err)
+		seedErr := fmt.Errorf("seed demo database: %w", err)
+		if closeErr := db.Close(); closeErr != nil {
+			return nil, errors.Join(seedErr, fmt.Errorf("close demo database: %w", closeErr))
+		}
+		return nil, seedErr
 	}
 	return db, nil
 }
 
-// seedDemo enables persistent WAL mode and loads the fictional records atomically.
-func seedDemo(ctx context.Context, db *sql.DB) error {
+// seedDemo enables persistent WAL mode and loads the fictional records atomically,
+// returning any load or rollback error.
+func seedDemo(ctx context.Context, db *sql.DB) (err error) {
 	var mode string
 	if err := db.QueryRowContext(ctx, "PRAGMA journal_mode = WAL").Scan(&mode); err != nil {
 		return err
@@ -122,7 +135,12 @@ func seedDemo(ctx context.Context, db *sql.DB) error {
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() {
+		// The transaction may already have committed or rolled back on cancellation.
+		if rollbackErr := tx.Rollback(); rollbackErr != nil && !errors.Is(rollbackErr, sql.ErrTxDone) {
+			err = errors.Join(err, fmt.Errorf("roll back demo seed: %w", rollbackErr))
+		}
+	}()
 	// The SQLite driver executes all statements in the embedded fixture script.
 	if _, err := tx.ExecContext(ctx, seedSQL); err != nil {
 		return err
