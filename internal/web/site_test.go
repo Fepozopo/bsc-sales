@@ -18,6 +18,22 @@ import (
 //go:embed testdata/seed.sql
 var seedSQL string
 
+// TestHome checks the search form, report destinations, and old filtered bookmarks.
+func TestHome(t *testing.T) {
+	site := NewHandler(nil)
+	body := getPage(t, site, "/", http.StatusOK)
+	requireText(t, body, `method="get" action="/invoices"`, `name="q"`,
+		`href="/invoices"`, `href="/inactive-customers"`, `href="/sales-map"`)
+	excludeText(t, body, "<table>")
+
+	const query = "q=000101&source=NORTH&source="
+	response := httptest.NewRecorder()
+	site.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/?"+query, nil))
+	if location := response.Header().Get("Location"); response.Code != http.StatusFound || location != "/invoices?"+query {
+		t.Fatalf("legacy search returned %d with Location %q, want 302 to /invoices?%s", response.Code, location, query)
+	}
+}
+
 // TestInvoiceExplorer exercises invoice grouping, exact identifiers, filtering,
 // signed extension amounts, and complete details through the SQLite-backed routes.
 func TestInvoiceExplorer(t *testing.T) {
@@ -28,21 +44,21 @@ func TestInvoiceExplorer(t *testing.T) {
 		numbers []string
 		total   string
 	}{
-		{"one row per invoice", "/", []string{"000108", "000107", "000105", "000104", "000103", "000102", "000101", "000106"}, "$335.00"},
-		{"partial bill-to name", "/?q=nIPeR", []string{"000103", "000102", "000101"}, "$193.00"},
-		{"exact customer number", "/?q=00042", []string{"000103", "000102", "000101"}, "$193.00"},
-		{"exact invoice number", "/?q=000101", []string{"000101"}, "$100.00"},
-		{"shortened identifier", "/?q=101", nil, "$0.00"},
-		{"search excludes ship-to names", "/?q=Juniper+Receiving", nil, "$0.00"},
-		{"SKU includes credit and both salespeople", "/?sku=PAD-01", []string{"000105", "000104", "000103", "000101"}, "$150.00"},
-		{"SKU ignores case", "/?sku=pAd-01", []string{"000105", "000104", "000103", "000101"}, "$150.00"},
-		{"exact salesperson number", "/?salesperson=007", []string{"000102", "000101"}, "$118.00"},
-		{"partial salesperson name", "/?salesperson=rIv", []string{"000102", "000101"}, "$118.00"},
-		{"partial numeric salesperson number", "/?salesperson=07", []string{"000102", "000101"}, "$118.00"},
-		{"case-insensitive rep group prefix", "/?salesperson=nw", []string{"000108", "000107", "000106"}, "$82.00"},
-		{"customer and salesperson name", "/?q=00042&salesperson=chen", []string{"000103"}, "$75.00"},
-		{"search with salesperson and SKU", "/?q=juniper&salesperson=riv&sku=PAD-01", []string{"000101"}, "$30.00"},
-		{"inclusive date filters with SKU", "/?from=2026-05-14&to=2026-05-14&sku=PAD-01", []string{"000103"}, "$60.00"},
+		{"one row per invoice", "/invoices", []string{"000108", "000107", "000105", "000104", "000103", "000102", "000101", "000106"}, "$335.00"},
+		{"partial bill-to name", "/invoices?q=nIPeR", []string{"000103", "000102", "000101"}, "$193.00"},
+		{"exact customer number", "/invoices?q=00042", []string{"000103", "000102", "000101"}, "$193.00"},
+		{"exact invoice number", "/invoices?q=000101", []string{"000101"}, "$100.00"},
+		{"shortened identifier", "/invoices?q=101", nil, "$0.00"},
+		{"search excludes ship-to names", "/invoices?q=Juniper+Receiving", nil, "$0.00"},
+		{"SKU includes credit and both salespeople", "/invoices?sku=PAD-01", []string{"000105", "000104", "000103", "000101"}, "$150.00"},
+		{"SKU ignores case", "/invoices?sku=pAd-01", []string{"000105", "000104", "000103", "000101"}, "$150.00"},
+		{"exact salesperson number", "/invoices?salesperson=007", []string{"000102", "000101"}, "$118.00"},
+		{"partial salesperson name", "/invoices?salesperson=rIv", []string{"000102", "000101"}, "$118.00"},
+		{"partial numeric salesperson number", "/invoices?salesperson=07", []string{"000102", "000101"}, "$118.00"},
+		{"case-insensitive rep group prefix", "/invoices?salesperson=nw", []string{"000108", "000107", "000106"}, "$82.00"},
+		{"customer and salesperson name", "/invoices?q=00042&salesperson=chen", []string{"000103"}, "$75.00"},
+		{"search with salesperson and SKU", "/invoices?q=juniper&salesperson=riv&sku=PAD-01", []string{"000101"}, "$30.00"},
+		{"inclusive date filters with SKU", "/invoices?from=2026-05-14&to=2026-05-14&sku=PAD-01", []string{"000103"}, "$60.00"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			body := getPage(t, site, tc.target, http.StatusOK)
@@ -57,12 +73,12 @@ func TestInvoiceExplorer(t *testing.T) {
 				}
 			}
 			if len(tc.numbers) == 0 {
-				requireText(t, body, "No invoices match", `href="/">Clear all filters and search`)
+				requireText(t, body, "No invoices match", `href="/invoices">Clear all filters and search`)
 			}
 		})
 	}
 
-	body := getPage(t, site, "/?q=juniper&salesperson=riv", http.StatusOK)
+	body := getPage(t, site, "/invoices?q=juniper&salesperson=riv", http.StatusOK)
 	requireText(t, body, `<input name="q" value="juniper"`, `<input name="salesperson" value="riv"`)
 
 	body = getPage(t, site, "/invoices/000101?sku=PAD-01", http.StatusOK)
@@ -92,7 +108,7 @@ func TestReportPagination(t *testing.T) {
 	site := NewHandler(db)
 
 	for _, tc := range []struct{ name, path, total string }{
-		{"invoice SKU results", "/?from=2026-12-01&sku=pad-01&source=NORTH", "Matching item sales <strong>$7,060.00</strong>"},
+		{"invoice SKU results", "/invoices?from=2026-12-01&sku=pad-01&source=NORTH", "Matching item sales <strong>$7,060.00</strong>"},
 		{"ZIP invoices", "/sales-map?from=2026-12-01&source=NORTH&state=OR&zip=97201", "<dt>Net sales</dt><dd>$10,590.00</dd>"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -176,7 +192,7 @@ func TestTypedInvoiceLinks(t *testing.T) {
 		t.Fatalf("add typed invoice fixture: %v", err)
 	}
 	site := NewHandler(db)
-	body := getPage(t, site, "/?q=000101&source=NORTH", http.StatusOK)
+	body := getPage(t, site, "/invoices?q=000101&source=NORTH", http.StatusOK)
 	requireText(t, body, `href="/invoices/000101/IN?source=NORTH"`, `href="/invoices/000101/CM?source=NORTH"`)
 	getPage(t, site, "/invoices/000101?source=NORTH", http.StatusFound)
 	body = getPage(t, site, "/invoices/000101/CM?source=NORTH", http.StatusOK)
@@ -203,21 +219,21 @@ func TestSalesSourceFilter(t *testing.T) {
 		{"source=", "$57.00", 2},
 		{"source=unknown", "$0.00", 0},
 	} {
-		body := getPage(t, site, "/?"+tc.query, http.StatusOK)
+		body := getPage(t, site, "/invoices?"+tc.query, http.StatusOK)
 		requireText(t, body, "Total sales <strong>"+tc.total+"</strong>")
 		if count := strings.Count(body, `href="/invoices/`); count != tc.links {
 			t.Errorf("%s: rendered %d invoice links, want %d", tc.query, count, tc.links)
 		}
 	}
 
-	body := getPage(t, site, "/?source=NORTH&source=DIRECT&sku=pad-01&salesperson=01", http.StatusOK)
+	body := getPage(t, site, "/invoices?source=NORTH&source=DIRECT&sku=pad-01&salesperson=01", http.StatusOK)
 	requireText(t, body, `name="source" value="NORTH" checked`, `name="source" value="DIRECT" checked`,
 		`Matching item sales <strong>$120.00</strong>`,
 		`href="/invoices/000104?source=NORTH&amp;source=DIRECT"`,
 		`href="/invoices/000105?source=NORTH&amp;source=DIRECT"`)
 	excludeText(t, body, `href="/invoices/000101`, `name="source" value="" checked`)
 
-	body = getPage(t, site, "/?source=", http.StatusOK)
+	body = getPage(t, site, "/invoices?source=", http.StatusOK)
 	requireText(t, body, `name="source" value="" checked`, "(Blank)", `href="/invoices/000106?source="`)
 
 	body = getPage(t, site, "/salespeople/012?source=NORTH", http.StatusOK)
@@ -255,7 +271,7 @@ func TestSalespersonHistory(t *testing.T) {
 	}
 	site := NewHandler(db)
 	getPage(t, site, "/salespeople/FUTURE", http.StatusNotFound)
-	for _, target := range []string{"/", "/invoices/000103"} {
+	for _, target := range []string{"/invoices", "/invoices/000103"} {
 		body := getPage(t, site, target, http.StatusOK)
 		requireText(t, body, `href="/salespeople/012">Morgan Chen</a>`)
 	}
@@ -330,7 +346,7 @@ func TestCustomerHistory(t *testing.T) {
 		`<time datetime="2026-05-14">2026-05-14</time></strong>`,
 		`<option value="1">Juniper Studio — 100 Sample Avenue, Suite 100`,
 		`<option value="2">Juniper Receiving — 100 Sample Avenue, Suite 200`)
-	invoices, items, ok := strings.Cut(body, "<h2>Item history</h2>")
+	invoices, items, ok := strings.Cut(body, `<h2 id="item-history">Item history</h2>`)
 	if !ok {
 		t.Fatal("missing item history")
 	}
@@ -349,7 +365,7 @@ func TestCustomerHistory(t *testing.T) {
 	requireText(t, body, `<option value="1" selected>`, `<time datetime="2026-05-09">2026-05-09</time></strong>`,
 		"Total sales <strong>$118.00</strong>")
 	excludeText(t, body, `href="/invoices/000103"`, "2026-05-14", "Kraft gift tag")
-	invoices, items, _ = strings.Cut(body, "<h2>Item history</h2>")
+	invoices, items, _ = strings.Cut(body, `<h2 id="item-history">Item history</h2>`)
 	requireText(t, invoices, "Juniper Receiving", "Juniper Studio",
 		`href="/invoices/000101"`, `href="/invoices/000102"`)
 	requireText(t, items, "Pocket notepad", "Counter display box", "Indigo ink refill",
@@ -360,7 +376,7 @@ func TestCustomerHistory(t *testing.T) {
 		`name="from" value="2026-05-09"`, `name="to" value="2026-05-14"`,
 		`<time datetime="2026-05-09">2026-05-09</time></strong>`)
 	excludeText(t, body, `href="/invoices/000101"`, `href="/invoices/000103"`, "Pocket notepad", "Kraft gift tag")
-	invoices, items, _ = strings.Cut(body, "<h2>Item history</h2>")
+	invoices, items, _ = strings.Cut(body, `<h2 id="item-history">Item history</h2>`)
 	requireText(t, invoices, `href="/invoices/000102"`)
 	requireText(t, items, `href="/invoices/000102"`, "Indigo ink refill")
 

@@ -1,13 +1,14 @@
-{{template "header" .}}
-<p class="back"><a href="{{.Sources.Selected.URL "/"}}">← Invoice explorer</a></p>
+{{template "header" (pageHeader .Title .Sources.Selected "invoices")}}
+<p class="back"><a href="{{.Sources.Selected.URL "/invoices"}}">← Invoice explorer</a></p>
 <h1>Invoice {{.Invoice.InvoiceNo}}</h1>
 
-<dl class="panel metadata">
+<dl class="panel metadata invoice-metadata">
+  <div><dt>Full invoice total</dt><dd class="invoice-amount">{{money .Invoice.InvoiceTotal}}</dd></div>
   {{if .Invoice.ErpInvoiceType}}<div><dt>ERP document type</dt><dd>{{.Invoice.ErpInvoiceType}}</dd></div>{{end}}
   <div><dt>Invoice date</dt><dd><time datetime="{{.Invoice.InvoiceDate}}">{{.Invoice.InvoiceDate}}</time></dd></div>
   <div><dt>Customer</dt><dd><a href="{{.Sources.Selected.URL (printf "/customers/%s" (pathEscape .Invoice.CustomerNo))}}">{{.Invoice.BillToName}}</a> <small>{{.Invoice.CustomerNo}}</small></dd></div>
   <div><dt>Salesperson</dt><dd><a href="{{.Sources.Selected.URL (printf "/salespeople/%s" (pathEscape .Invoice.SalespersonNo))}}">{{.Invoice.SalespersonName}}</a> <small>{{.Invoice.SalespersonNo}}</small></dd></div>
-  <div><dt>Ship to</dt><dd>{{.Invoice.ShipToName}}<br>{{template "address" .Invoice}}</dd></div>
+  <div class="invoice-destination"><dt>Ship to</dt><dd>{{.Invoice.ShipToName}}<br>{{template "address" .Invoice}}</dd></div>
 </dl>
 
 <h2>Line items</h2>

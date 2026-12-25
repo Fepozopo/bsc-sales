@@ -24,15 +24,34 @@ var assets embed.FS
 var templates = template.Must(template.New("").Funcs(template.FuncMap{
 	"money":      money,
 	"groupedInt": groupedInt,
+	"pageHeader": pageHeader,
 	"unitPrice":  unitPrice,
 	"pathEscape": url.PathEscape,
 	"quantity":   quantity,
 }).ParseFS(assets, "templates/*.html"))
 
-// site serves the invoice explorer using the generated SQLite queries.
+// site serves the home screen and reports, using generated SQLite queries for report data.
 type site struct {
 	db      *sql.DB
 	queries *salesdb.Queries
+}
+
+// headerData holds the document title, reporting selection, and active navigation section.
+type headerData struct {
+	Title   string
+	Sources sourceSelection
+	Section string
+}
+
+// pageHeader supplies the shared header with the section chosen by each page template.
+func pageHeader(title string, sources sourceSelection, section string) headerData {
+	return headerData{Title: title, Sources: sources, Section: section}
+}
+
+// homePage supplies the title and empty report filters for the shared header.
+type homePage struct {
+	Title   string
+	Sources sourceFilter
 }
 
 // invoiceListPage holds invoice results for the explorer or a single salesperson.
@@ -82,11 +101,12 @@ type inactiveCustomersPage struct {
 	Customers []salesdb.ListInactiveCustomersRow
 }
 
-// NewHandler builds the reporting routes using the caller's SQLite pool.
+// NewHandler returns the home and reporting routes, using db for report queries.
 func NewHandler(db *sql.DB) http.Handler {
 	s := site{db: db, queries: salesdb.New(db)}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /{$}", s.listInvoices)
+	mux.HandleFunc("GET /{$}", home)
+	mux.HandleFunc("GET /invoices", s.listInvoices)
 	mux.HandleFunc("GET /invoices/{invoice}", s.invoice)
 	mux.HandleFunc("GET /invoices/{invoice}/{type}", s.invoice)
 	mux.HandleFunc("GET /salespeople/{salesperson}", s.salesperson)
@@ -97,6 +117,15 @@ func NewHandler(db *sql.DB) http.Handler {
 		http.ServeFileFS(w, r, assets, "style.css")
 	})
 	return mux
+}
+
+// home renders the landing page and redirects bookmarked invoice queries to the explorer.
+func home(w http.ResponseWriter, r *http.Request) {
+	if r.URL.RawQuery != "" {
+		http.Redirect(w, r, "/invoices?"+r.URL.RawQuery, http.StatusFound)
+		return
+	}
+	render(w, "home.html", homePage{Title: "Home"})
 }
 
 // listInvoices validates the explorer filters and renders the matching invoices.
@@ -241,7 +270,7 @@ func (s site) invoice(w http.ResponseWriter, r *http.Request) {
 		return
 	case 2:
 		values := url.Values{"q": {number}, "source": selected}
-		http.Redirect(w, r, "/?"+values.Encode(), http.StatusFound)
+		http.Redirect(w, r, "/invoices?"+values.Encode(), http.StatusFound)
 		return
 	}
 	invoice := documents[0]

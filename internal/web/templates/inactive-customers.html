@@ -1,4 +1,4 @@
-{{template "header" .}}
+{{template "header" (pageHeader .Title .Sources.Selected "inactive-customers")}}
 <h1>Inactive customers</h1>
 <p class="muted">See customers whose latest purchase invoice in the selected sales sources was on or before the cutoff date. Credits do not count as purchases. The default is one year ago.</p>
 

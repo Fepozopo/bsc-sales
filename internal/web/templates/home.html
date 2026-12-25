@@ -1,0 +1,41 @@
+{{template "header" (pageHeader .Title .Sources.Selected "home")}}
+<section class="home-hero" aria-labelledby="home-title">
+  <p class="eyebrow">Sales workspace</p>
+  <h1 id="home-title">Find an invoice or customer</h1>
+  <p class="hero-intro">Look up what a customer bought, when they were invoiced, and where it shipped.</p>
+  <form class="home-search" method="get" action="/invoices" role="search" aria-label="Invoice and customer search">
+    <label for="home-query">Invoice number, customer number, or customer name</label>
+    <div class="field-action">
+      <input id="home-query" name="q" type="search" placeholder="Search invoices and customers" required>
+      <button type="submit">Search</button>
+    </div>
+  </form>
+</section>
+
+<section aria-labelledby="browse-reports">
+  <h2 id="browse-reports">Browse reports</h2>
+  <div class="report-cards">
+    <a class="panel" href="/invoices">
+      <svg class="report-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6"/>
+      </svg>
+      <strong>Invoices</strong>
+      <span class="muted">Browse invoices and filter by date, salesperson, item, or sales source.</span>
+    </a>
+    <a class="panel" href="/inactive-customers">
+      <svg class="report-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>
+      </svg>
+      <strong>Inactive customers</strong>
+      <span class="muted">Find customers who haven’t purchased since a date you choose.</span>
+    </a>
+    <a class="panel" href="/sales-map">
+      <svg class="report-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2zM9 4v14m6-12v14"/>
+      </svg>
+      <strong>U.S. sales map</strong>
+      <span class="muted">Explore where orders shipped and drill down by state or ZIP code.</span>
+    </a>
+  </div>
+</section>
+{{template "footer"}}

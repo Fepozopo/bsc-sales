@@ -1,6 +1,6 @@
-{{template "header" .}}
+{{template "header" (pageHeader .Title .Sources.Selected "invoices")}}
 {{if .Salesperson.SalespersonNo}}
-<p class="back"><a href="{{.Sources.Selected.URL "/"}}">← Invoice explorer</a></p>
+<p class="back"><a href="{{.Sources.Selected.URL "/invoices"}}">← Invoice explorer</a></p>
 <h1>{{.Salesperson.Name}}</h1>
 <p class="muted">Salesperson {{.Salesperson.SalespersonNo}}</p>
 <form class="panel filters" method="get" action="/salespeople/{{pathEscape .Salesperson.SalespersonNo}}">
@@ -13,10 +13,12 @@
 </form>
 <h2>Invoice history</h2>
 {{else}}
-<h1>Invoices</h1>
-<p class="muted">Look up an invoice or explore sales by date, salesperson, item, and sales source.</p>
+<div class="page-intro">
+  <h1>Invoices</h1>
+  <p class="muted">Look up an invoice or explore sales by date, salesperson, item, and sales source.</p>
+</div>
 
-<form class="panel filters" method="get" action="/">
+<form class="panel filters" method="get" action="/invoices" aria-label="Invoice filters">
   <label class="wide">Quick search
     <input name="q" value="{{.Filters.Search}}" placeholder="Customer name, customer no., or invoice no.">
   </label>
@@ -30,21 +32,19 @@
   {{template "source-fields" .Sources}}
   <div class="form-actions wide">
     <button type="submit">Apply filters</button>
-    <a href="/">Clear all</a>
+    <a href="/invoices">Clear all</a>
   </div>
 </form>
 {{end}}
 
 <section aria-label="Results">
-  <div class="invoice-table-toolbar">
-    {{template "pagination" .Pager}}
-    <div class="summary">
-      <p>{{groupedInt .Pager.Total}} {{if eq .Pager.Total 1}}invoice{{else}}invoices{{end}}</p>
-      <p>{{if .Filters.Sku}}Matching item sales{{else}}Total sales{{end}} <strong>{{money .SalesTotal}}</strong></p>
-    </div>
+  <div class="summary invoice-summary">
+    <p><strong>{{groupedInt .Pager.Total}}</strong> {{if eq .Pager.Total 1}}invoice{{else}}invoices{{end}}</p>
+    <p>{{if .Filters.Sku}}Matching item sales{{else}}Total sales{{end}} <strong>{{money .SalesTotal}}</strong></p>
   </div>
+  {{template "pagination" .Pager}}
   {{if .Invoices}}
-  <div class="table-frame" tabindex="0" role="region" aria-label="Invoice results">
+  <div class="table-frame invoice-results" tabindex="0" role="region" aria-label="Invoice results">
     <table>
       <thead>
         <tr>
@@ -77,7 +77,7 @@
     {{else}}
     <h2>No invoices match</h2>
     <p>Try a different name, check that numbers include leading zeros, or remove a filter.</p>
-    <a href="/">Clear all filters and search</a>
+    <a href="/invoices">Clear all filters and search</a>
     {{end}}
   </div>
   {{end}}
