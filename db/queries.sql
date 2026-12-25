@@ -6,7 +6,7 @@ ORDER BY sales_source = '', sales_source;
 -- name: ListInvoices :many
 -- When filtering by SKU, only matching lines contribute to sales.
 -- Sales sources are a JSON array; an empty parameter means all reportable sources.
-SELECT o.invoice_no, o.invoice_date, o.customer_no, o.bill_to_name,
+SELECT o.invoice_no, o.erp_invoice_type, o.invoice_date, o.customer_no, o.bill_to_name,
        s.salesperson_no, s.name AS salesperson_name, a.city, a.state, a.zip, a.country,
        CAST(CASE WHEN CAST(sqlc.arg(sku) AS TEXT) = '' THEN o.invoice_total
                  ELSE (SELECT SUM(l.extension_amount) FROM order_lines l
@@ -32,26 +32,29 @@ WHERE (CAST(sqlc.arg(search) AS TEXT) = '' OR o.customer_no = sqlc.arg(search)
       AND (CAST(sqlc.arg(sales_sources) AS TEXT) = ''
            OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(sqlc.arg(sales_sources), ''))))
   )
-ORDER BY o.invoice_date DESC, o.invoice_no DESC;
+ORDER BY o.invoice_date DESC, o.invoice_no DESC, o.erp_invoice_type;
 
 -- name: GetSalesperson :one
 SELECT salesperson_no, name
 FROM salespeople
 WHERE salesperson_no = ?;
 
--- name: GetInvoice :one
-SELECT o.order_id, o.invoice_no, o.invoice_date, o.customer_no, o.bill_to_name,
+-- name: FindInvoiceDocuments :many
+-- Two rows are enough to detect an ambiguous number-only URL.
+SELECT o.order_id, o.invoice_no, o.erp_invoice_type, o.invoice_date, o.customer_no, o.bill_to_name,
        s.salesperson_no, s.name AS salesperson_name, o.ship_to_name,
        a.address1, a.address2, a.address3, a.city, a.state, a.zip, a.country, o.invoice_total
 FROM orders o
 JOIN salespeople s ON s.salesperson_no = o.salesperson_no
 JOIN ship_to_addresses a ON a.address_id = o.ship_to_address_id
 WHERE o.invoice_no = sqlc.arg(invoice_no)
+  AND (CAST(sqlc.arg(erp_invoice_type) AS TEXT) = '' OR o.erp_invoice_type = sqlc.arg(erp_invoice_type))
   AND EXISTS (
       SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = o.order_id
       AND (CAST(sqlc.arg(sales_sources) AS TEXT) = ''
            OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(sqlc.arg(sales_sources), ''))))
-  );
+  )
+LIMIT 2;
 
 -- name: ListInvoiceLines :many
 SELECT item_code, item_code_desc, quantity_shipped, unit_price, extension_amount
@@ -70,7 +73,7 @@ LIMIT 1;
 -- name: ListInactiveCustomers :many
 -- Rank purchases within the selected sales sources before applying the cutoff.
 WITH purchases AS (
-    SELECT customer_no, bill_to_name, invoice_no, invoice_date,
+    SELECT customer_no, bill_to_name, invoice_no, erp_invoice_type, invoice_date,
            ROW_NUMBER() OVER (
                PARTITION BY customer_no ORDER BY invoice_date DESC, invoice_no DESC
            ) AS recency
@@ -82,7 +85,7 @@ WITH purchases AS (
                OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(sqlc.arg(sales_sources), ''))))
       )
 )
-SELECT customer_no, bill_to_name, invoice_no AS purchase_invoice_no, invoice_date AS purchase_invoice_date
+SELECT customer_no, bill_to_name, invoice_no AS purchase_invoice_no, erp_invoice_type, invoice_date AS purchase_invoice_date
 FROM purchases
 WHERE recency = 1 AND invoice_date <= CAST(sqlc.arg(cutoff) AS TEXT)
 ORDER BY invoice_date, bill_to_name, customer_no;
@@ -104,7 +107,7 @@ JOIN orders o ON o.order_id = (
 ORDER BY a.city, a.state, a.address1, a.address2, a.address3, a.zip, a.country;
 
 -- name: ListCustomerInvoices :many
-SELECT o.invoice_no, o.invoice_date, o.ship_to_name,
+SELECT o.invoice_no, o.erp_invoice_type, o.invoice_date, o.ship_to_name,
        a.address1, a.address2, a.address3, a.city, a.state, a.zip, a.country, o.invoice_total
 FROM orders o
 JOIN ship_to_addresses a ON a.address_id = o.ship_to_address_id
@@ -117,10 +120,10 @@ WHERE o.customer_no = sqlc.arg(customer_no)
       AND (CAST(sqlc.arg(sales_sources) AS TEXT) = ''
            OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(sqlc.arg(sales_sources), ''))))
   )
-ORDER BY o.invoice_date DESC, o.invoice_no DESC;
+ORDER BY o.invoice_date DESC, o.invoice_no DESC, o.erp_invoice_type;
 
 -- name: ListCustomerItems :many
-SELECT o.invoice_no, o.invoice_date, l.item_code, l.item_code_desc, l.quantity_shipped
+SELECT o.invoice_no, o.erp_invoice_type, o.invoice_date, l.item_code, l.item_code_desc, l.quantity_shipped
 FROM orders o
 JOIN order_lines l ON l.order_id = o.order_id
 WHERE o.customer_no = sqlc.arg(customer_no)
@@ -132,4 +135,4 @@ WHERE o.customer_no = sqlc.arg(customer_no)
       AND (CAST(sqlc.arg(sales_sources) AS TEXT) = ''
            OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(sqlc.arg(sales_sources), ''))))
   )
-ORDER BY o.invoice_date DESC, o.invoice_no DESC, l.line_id;
+ORDER BY o.invoice_date DESC, o.invoice_no DESC, o.erp_invoice_type, l.line_id;

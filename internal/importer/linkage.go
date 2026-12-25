@@ -1,4 +1,4 @@
-package importdryrun
+package importer
 
 import (
 	"context"

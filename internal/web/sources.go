@@ -1,4 +1,4 @@
-package main
+package web
 
 import (
 	"encoding/json"
@@ -32,6 +32,16 @@ func (selection sourceSelection) URL(path string) string {
 		return path
 	}
 	return path + "?" + url.Values{"source": selection}.Encode()
+}
+
+// InvoiceURL builds a document link that preserves the source selection and
+// includes the ERP type when available to distinguish reused invoice numbers.
+func (selection sourceSelection) InvoiceURL(number, erpType string) string {
+	path := "/invoices/" + url.PathEscape(number)
+	if erpType != "" {
+		path += "/" + url.PathEscape(erpType)
+	}
+	return selection.URL(path)
 }
 
 // sourceFilter holds the report's available source choices and active selection.

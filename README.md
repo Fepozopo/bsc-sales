@@ -1,42 +1,35 @@
 # BSC Sales Explorer
 
-The local demo shows invoices, customer invoice and item histories, and filtered sales totals using fictional data.
+BSC Sales Explorer shows invoices, customer and salesperson histories, inactive customers, and sales by historical ship-to ZIP.
 
-## Run the demo
+## Run the local server
 
-Use Go 1.27.5 or newer and install the [Goose CLI](https://pressly.github.io/goose/) with SQLite support. From the repository root:
+Use Go 1.27.5 or newer. Pass the path to an existing, migrated SQLite database with owner-only permissions:
 
 ```sh
-go install github.com/pressly/goose/v3/cmd/goose@v3.30.2
-export PATH="$(go env GOPATH)/bin:$PATH"
-go run ./cmd/demo
+go run ./cmd/server -database /path/to/private/history.sqlite
 ```
 
-Open [http://127.0.0.1:8080](http://127.0.0.1:8080). Press Ctrl+C to stop. Each run creates a fresh temporary database, applies Goose migrations, and loads `cmd/demo/seed.sql`. The app removes the database on normal shutdown. It only listens on `127.0.0.1` and doesn't need `data_exports/`. Keep this unauthenticated demo local and use synthetic data only.
+Open [http://127.0.0.1:8080](http://127.0.0.1:8080). Press Ctrl+C to stop. The server opens the database read-only and binds to loopback until sign-in and access controls are in place. It neither runs migrations nor loads a test fixture or reads Excel files.
 
-## Walkthrough
+## Reporting filters
 
-1. Enter `juniper`, customer `00042`, or invoice `000101` in **Quick search** and click **Apply filters**. Open invoice **000101** for its complete lines and ship-to details.
-2. Click **Juniper Paper Co.** from the list or invoice. Choose **Suite 100** and click **Apply filters**. Both Juniper Receiving and Juniper Studio invoices belong to that suite. The Suite 200 invoice drops out of both histories, **Latest invoice** changes to `2026-05-09`, and **Total sales** shows **$118.00**. Add a **From date** of `2026-05-09` to narrow both histories and bring the total to **$18.00**.
-3. On **Invoices**, search for `juniper`, enter `riv` or `07` in **Salesperson**, and enter `pad-01` in **Item code (SKU)**. Click **Apply filters** to see invoice `000101` and **$30.00** in matching item sales. Open the invoice to see its full **$100.00** total. The salesperson filter matches any part of a name or number (try `nw` for `NW024`). The SKU filter matches a complete code regardless of case.
-4. Search for `no-such-customer` to see the empty state, then click **Clear all filters and search** to restore the full list.
-5. Open **Inactive customers**. The cutoff defaults to one year ago and uses each customer's latest purchase invoice. Try `2026-05-18`: Larkspur Books qualifies because its latest purchase was on May 18. Its May 22 credit still appears in its history and reduces total sales, but does not reset inactivity.
-6. Click **Morgan Chen** on the invoice list or an invoice detail page to see all of Morgan's invoices, newest first. Apply `2026-05-18` through `2026-05-22` to see two invoices and **$60.00** in sales after the credit. On both history pages, dates are inclusive and either date can be left blank.
-7. Open **Sales map**. The national panel shows **8 invoices** and **$335.00** in net sales, including **1 off-map invoice**. Click **Oregon** for **4 invoices** across two ZIPs, then click Portland's larger circle (or **97201** in the ZIP list) for **3 invoices** and **$193.00**. The breadcrumb keeps salesperson, date, and sales-source filters as you move back up.
-8. Open the **Sales source** dropdown, choose `NORTH`, `DIRECT`, or both, and click **Apply filters**. A linked Larkspur invoice and credit appear under either source and count once each when both are selected. Select **(Blank)** explicitly to see documents with a blank source. Leaving all options unchecked shows all reportable sources. Source selections carry across reports and are separate from account permissions.
+- **Invoices** supports an exact customer or invoice number, a partial customer name, a partial salesperson name or number, and a complete case-insensitive SKU. The item filter sums matching lines; opening the document shows its full total and all lines. When an exported invoice number is reused, the report links include the ERP document type.
+- **Customer history** can be narrowed by ship-to address and inclusive dates. **Inactive customers** uses the latest purchase within the selected sales sources; credits, debit memos, and adjustments do not reset inactivity.
+- **Sales source** supports multiple selections, including **(Blank)**. Leaving all options unchecked shows all reportable sources. The selection carries across reports and map drill-downs. Linked documents appear once each even if both sources are selected. This is a reporting filter; account permissions are not yet implemented.
 
-## Demo map data
+## Map data
 
-The map runs locally without any external browser requests. State outlines come from [U.S. Atlas v3.0.1](https://github.com/topojson/us-atlas/tree/v3.0.1), which redistributes 2017 Census cartographic boundaries. The [license](cmd/demo/mapdata/LICENSE-us-atlas) is included. ZIP points come from the local [DataHub ZCTA snapshot](reference/geography/zcta.csv), version `2026.0.0`, derived from the U.S. Census Bureau's public-domain 2026 Gazetteer and 2020 ZCTA-to-county relationship file. Each point represents an approximate ZIP area, and the map only plots a historical U.S. ship-to with a matching state and ZIP5.
+The map runs locally without any external browser requests. State outlines come from [U.S. Atlas v3.0.1](https://github.com/topojson/us-atlas/tree/v3.0.1), which redistributes 2017 Census cartographic boundaries. The [license](internal/web/mapdata/LICENSE-us-atlas) is included. ZIP points come from the local [DataHub ZCTA snapshot](reference/geography/zcta.csv), version `2026.0.0`, derived from the U.S. Census Bureau's public-domain 2026 Gazetteer and 2020 ZCTA-to-county relationship file. Each point represents an approximate ZIP area, and the map only plots a historical U.S. ship-to with a matching state and ZIP5.
 
 To regenerate the checked-in SVG paths and points from the same sources, use Node.js and npm:
 
 ```sh
 work="$(mktemp -d)"
 npm install --prefix "$work" d3-dsv@3.0.1 d3-geo@3.1.1 topojson-client@3.1.0 us-atlas@3.0.1
-cp cmd/demo/mapdata/generate.mjs "$work/"
+cp internal/web/mapdata/generate.mjs "$work/"
 node "$work/generate.mjs" "$work/node_modules/us-atlas/states-10m.json" \
-  reference/geography/zcta.csv > cmd/demo/mapdata/us.json
+  reference/geography/zcta.csv > internal/web/mapdata/us.json
 ```
 
 ## Development checks
@@ -46,7 +39,14 @@ go test ./...
 go vet ./...
 ```
 
-The tests use Goose and fresh SQLite databases. Generated sqlc code is checked in. After changing `db/migrations/` or `db/queries.sql`, regenerate it from the repository root:
+Install the [Goose CLI](https://pressly.github.io/goose/) for tests and database migrations:
+
+```sh
+go install github.com/pressly/goose/v3/cmd/goose@v3.30.2
+export PATH="$(go env GOPATH)/bin:$PATH"
+```
+
+The reporting tests load `internal/web/testdata/seed.sql` into disposable SQLite databases. Generated sqlc code is checked in. After changing `db/migrations/` or `db/queries.sql`, regenerate it from the repository root:
 
 ```sh
 go install github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1
@@ -60,7 +60,7 @@ SQLite stores quantities in thousandths of a unit, unit prices in millionths of 
 Pass the original data-only `.xlsx` workbooks, starting with the revised 2021 export. The command streams their sheets, infers the alternating label/value mapping, calculates full invoice totals, and outputs a JSON report. It creates and removes its own private SQLite staging database.
 
 ```sh
-go run ./cmd/import-dry-run data_exports/InvoiceDeail_CUSTOM-2021.xlsx
+go run ./cmd/import-sales data_exports/InvoiceDeail_CUSTOM-2021.xlsx
 ```
 
 Audit one annual batch at a time. Use a workbook baseline or a migrated private database containing prior batches to check overlaps and resolve apply-to references across years.
@@ -75,17 +75,17 @@ Apply-to references match typed invoices in the same A/R division and customer. 
 
 ## Commit to a private test database
 
-Create a new test database outside the served app and repository, with the same Goose migrations used by the demo:
+Create a new private database outside the repository and apply the Goose migrations:
 
 ```sh
 work="$(mktemp -d)"
 (umask 077; touch "$work/history.sqlite")
 goose -dir db/migrations -env=none sqlite3 "$work/history.sqlite" up
-go run ./cmd/import-dry-run -database "$work/history.sqlite" -commit data_exports/InvoiceDeail_CUSTOM-2021.xlsx
+go run ./cmd/import-sales -database "$work/history.sqlite" -commit data_exports/InvoiceDeail_CUSTOM-2021.xlsx
 ```
 
 The command prints the preview and waits for the exact word `commit`. It reuses the validated staging data, acquires SQLite's write lock, and checks for conflicts again. It skips unchanged documents and atomically commits new documents, signed totals, lines, verified links, source scopes, and the audit entry. Rechecking links also lets a credit inherit a newly imported invoice's source.
 
-The importer preserves the original source and stores the effective source separately. `order_sales_sources` contains the reporting scopes for each document: `''` represents **(Blank)**, and no row means the document is held for review. For verified cross-source pairs, both source codes have access to both documents. Reporting must check this relation with `EXISTS` or an equivalent deduplicated scope so documents count once. The synthetic demo does not implement account-based reporting permissions.
+The importer preserves the original source and stores the effective source separately. `order_sales_sources` contains the reporting scopes for each document: `''` represents **(Blank)**, and no row means the document is held for review. For verified cross-source pairs, both source codes have access to both documents. Reporting checks this relation with `EXISTS` so documents count once.
 
-Use `-database` without `-commit` to compare read-only. A database target uses the schema's fixed 3/6/2 scales and cannot be combined with `-baseline`. Keep the test database private and separate from the synthetic demo.
+Use `-database` without `-commit` to compare read-only. A database target uses the schema's fixed 3/6/2 scales and cannot be combined with `-baseline`.

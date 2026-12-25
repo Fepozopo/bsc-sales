@@ -23,7 +23,6 @@ button, select { cursor: pointer; }
 .masthead a { color: inherit; font-weight: 750; text-decoration: none; }
 .main-nav { display: flex; flex-wrap: wrap; gap: .5rem 1rem; }
 .main-nav a { font-weight: 550; text-decoration: underline; }
-.badge { border: 1px solid #84a6ad; border-radius: 1rem; padding: .1rem .6rem; font-size: .75rem; }
 main { padding-block: 1.6rem 3rem; }
 h1, h2 { margin: 0 0 .4em; line-height: 1.15; }
 h1 { font-size: clamp(1.9rem, 5vw, 2.7rem); letter-spacing: -.03em; }

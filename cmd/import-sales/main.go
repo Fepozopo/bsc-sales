@@ -1,4 +1,4 @@
-// Command import-dry-run validates ERP workbooks and optionally commits them to a private database.
+// Command import-sales validates ERP workbooks and optionally commits them to a private database.
 package main
 
 import (
@@ -13,7 +13,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Fepozopo/bsc-sales/internal/importdryrun"
+	"github.com/Fepozopo/bsc-sales/internal/importer"
 )
 
 // main runs the CLI and propagates its validation or operational exit status.
@@ -24,10 +24,10 @@ func main() {
 // run parses local input, reports usage or writes a redacted JSON report, and
 // returns an exit code.
 func run() int {
-	o := importdryrun.Options{ValueColumns: make(map[string]int)}
+	o := importer.Options{ValueColumns: make(map[string]int)}
 	var commit bool
 	flag.Usage = func() {
-		if _, err := fmt.Fprintln(flag.CommandLine.Output(), "Usage: import-dry-run [options] incoming.xlsx [more.xlsx ...]"); err != nil {
+		if _, err := fmt.Fprintln(flag.CommandLine.Output(), "Usage: import-sales [options] incoming.xlsx [more.xlsx ...]"); err != nil {
 			log.Printf("write import usage: %v", err)
 			return
 		}
@@ -36,9 +36,9 @@ func run() int {
 	flag.StringVar(&o.TempDir, "temp-dir", "", "parent directory for private scratch files (default: system temp)")
 	flag.StringVar(&o.Target.Path, "database", "", "migrated private SQLite database for overlap checks")
 	flag.BoolVar(&commit, "commit", false, "after the dry run, prompt before inserting into -database")
-	flag.IntVar(&o.QuantityScale, "quantity-scale", importdryrun.QuantityScale, "stored decimal places for shipped quantities")
-	flag.IntVar(&o.PriceScale, "price-scale", importdryrun.PriceScale, "stored decimal places for unit prices")
-	flag.IntVar(&o.AmountScale, "amount-scale", importdryrun.AmountScale, "stored decimal places for extension amounts")
+	flag.IntVar(&o.QuantityScale, "quantity-scale", importer.QuantityScale, "stored decimal places for shipped quantities")
+	flag.IntVar(&o.PriceScale, "price-scale", importer.PriceScale, "stored decimal places for unit prices")
+	flag.IntVar(&o.AmountScale, "amount-scale", importer.AmountScale, "stored decimal places for extension amounts")
 	flag.Func("baseline", "existing-invoice workbook for comparison (repeatable)", func(path string) error {
 		o.Baseline = append(o.Baseline, path)
 		return nil
@@ -62,7 +62,7 @@ func run() int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	report, err := importdryrun.Run(ctx, flag.Args(), o)
+	report, err := importer.Run(ctx, flag.Args(), o)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 2
@@ -80,7 +80,7 @@ func run() int {
 }
 
 // confirm displays the validated preview and accepts only the explicit word commit.
-func confirm(report importdryrun.Report) bool {
+func confirm(report importer.Report) bool {
 	preview := json.NewEncoder(os.Stderr)
 	preview.SetIndent("", "  ")
 	if err := preview.Encode(report); err != nil {

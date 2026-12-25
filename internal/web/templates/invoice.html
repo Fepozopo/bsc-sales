@@ -3,6 +3,7 @@
 <h1>Invoice {{.Invoice.InvoiceNo}}</h1>
 
 <dl class="panel metadata">
+  {{if .Invoice.ErpInvoiceType}}<div><dt>ERP document type</dt><dd>{{.Invoice.ErpInvoiceType}}</dd></div>{{end}}
   <div><dt>Invoice date</dt><dd><time datetime="{{.Invoice.InvoiceDate}}">{{.Invoice.InvoiceDate}}</time></dd></div>
   <div><dt>Customer</dt><dd><a href="{{.Sources.Selected.URL (printf "/customers/%s" (pathEscape .Invoice.CustomerNo))}}">{{.Invoice.BillToName}}</a> <small>{{.Invoice.CustomerNo}}</small></dd></div>
   <div><dt>Salesperson</dt><dd><a href="{{.Sources.Selected.URL (printf "/salespeople/%s" (pathEscape .Invoice.SalespersonNo))}}">{{.Invoice.SalespersonName}}</a> <small>{{.Invoice.SalespersonNo}}</small></dd></div>

@@ -1,13 +1,22 @@
-package main
+package web
 
 import (
+	"database/sql"
+	_ "embed"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/Fepozopo/bsc-sales/internal/salesdb"
+	_ "modernc.org/sqlite" // Register the SQLite driver for the fixture database.
 )
+
+//go:embed testdata/seed.sql
+var seedSQL string
 
 // TestInvoiceExplorer exercises invoice grouping, exact identifiers, filtering,
 // signed extension amounts, and complete details through the SQLite-backed routes.
@@ -60,6 +69,35 @@ func TestInvoiceExplorer(t *testing.T) {
 	requireText(t, body, "Invoice 000101", `href="/customers/00042"`, "Juniper Receiving",
 		"Suite 100", "Pocket notepad", "Counter display box", "$30.00", "$70.00", "$100.00")
 	getPage(t, site, "/invoices/101", http.StatusNotFound)
+}
+
+// TestTypedInvoiceLinks checks that invoices and credits with the same number
+// link to separate documents and an ambiguous number-only URL picks neither.
+func TestTypedInvoiceLinks(t *testing.T) {
+	db := testDB(t)
+	if _, err := db.ExecContext(t.Context(), `
+		UPDATE orders SET erp_invoice_type = 'IN' WHERE order_id = 1;
+		INSERT INTO orders (order_id, invoice_no, invoice_date, customer_no, bill_to_name, salesperson_no,
+		                    ship_to_address_id, ship_to_name, document_type, erp_invoice_type, invoice_total)
+		SELECT 9, invoice_no, invoice_date, customer_no, bill_to_name, salesperson_no,
+		       ship_to_address_id, ship_to_name, 'credit', 'CM', -200
+		FROM orders WHERE order_id = 1;
+		INSERT INTO order_sales_sources VALUES (9, 'NORTH');
+		INSERT INTO order_lines (order_id, item_code, item_code_desc, quantity_shipped, unit_price, extension_amount)
+		VALUES (9, 'CREDIT', 'Returned sample', -1000, 2000000, -200);
+	`); err != nil {
+		t.Fatalf("add typed invoice fixture: %v", err)
+	}
+	site := NewHandler(salesdb.New(db))
+	body := getPage(t, site, "/?q=000101&source=NORTH", http.StatusOK)
+	requireText(t, body, `href="/invoices/000101/IN?source=NORTH"`, `href="/invoices/000101/CM?source=NORTH"`)
+	getPage(t, site, "/invoices/000101?source=NORTH", http.StatusFound)
+	body = getPage(t, site, "/invoices/000101/CM?source=NORTH", http.StatusOK)
+	requireText(t, body, "Returned sample", "-$2.00")
+	excludeText(t, body, "Pocket notepad")
+	body = getPage(t, site, "/invoices/000101/IN?source=NORTH", http.StatusOK)
+	requireText(t, body, "Pocket notepad", "$100.00")
+	excludeText(t, body, "Returned sample")
 }
 
 // TestSalesSourceFilter checks that the same source selection filters reporting
@@ -251,7 +289,21 @@ func TestCustomerHistory(t *testing.T) {
 // database cleanup with the test.
 func testSite(t *testing.T) http.Handler {
 	t.Helper()
-	db, err := openDemoDB(t.Context(), t.TempDir(), "../../db/migrations")
+	return NewHandler(salesdb.New(testDB(t)))
+}
+
+// testDB applies the product's Goose migrations to a temporary SQLite database
+// and loads the synthetic fixture. The test owns the returned database until cleanup.
+func testDB(t *testing.T) *sql.DB {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "fixture.sqlite")
+	migrate := exec.CommandContext(t.Context(), "goose", "-dir", "../../db/migrations", "-env=none", "sqlite3", path, "up")
+	if output, err := migrate.CombinedOutput(); err != nil {
+		t.Fatalf("apply fixture migrations with Goose: %v\n%s", err, output)
+	}
+	// Enable foreign-key checks on every SQLite connection used by the tests.
+	dsn := url.URL{Scheme: "file", Path: path, RawQuery: "_pragma=foreign_keys(1)"}
+	db, err := sql.Open("sqlite", dsn.String())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -260,10 +312,13 @@ func testSite(t *testing.T) http.Handler {
 			t.Errorf("close test database: %v", err)
 		}
 	})
-	return newSite(salesdb.New(db))
+	if _, err := db.ExecContext(t.Context(), seedSQL); err != nil {
+		t.Fatalf("seed fixture database: %v", err)
+	}
+	return db
 }
 
-// getPage serves an HTTP request through the demo router and returns its body.
+// getPage serves an HTTP request through the report router and returns its body.
 func getPage(t *testing.T, site http.Handler, target string, status int) string {
 	t.Helper()
 	response := httptest.NewRecorder()

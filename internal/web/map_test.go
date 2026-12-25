@@ -1,4 +1,4 @@
-package main
+package web
 
 import (
 	"net/http"
@@ -66,7 +66,7 @@ func TestMapLocation(t *testing.T) {
 		{"US", "OR", "9720112A0", ""},
 		{"", "OR", "972011234", ""},
 	} {
-		location, ok := demoGeography.location(tc.country, tc.state, tc.postal)
+		location, ok := usGeography.location(tc.country, tc.state, tc.postal)
 		if ok != (tc.want != "") || location.ZIP != tc.want {
 			t.Errorf("location(%q, %q, %q) = %q, %t; want %q", tc.country, tc.state, tc.postal, location.ZIP, ok, tc.want)
 		}

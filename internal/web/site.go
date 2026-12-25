@@ -1,4 +1,5 @@
-package main
+// Package web serves the sales explorer from the supplied reporting queries.
+package web
 
 import (
 	"bytes"
@@ -27,7 +28,7 @@ var templates = template.Must(template.New("").Funcs(template.FuncMap{
 	"quantity":   quantity,
 }).ParseFS(assets, "templates/*.html"))
 
-// site serves the synthetic invoice explorer using the generated SQLite queries.
+// site serves the invoice explorer using the generated SQLite queries.
 type site struct {
 	queries *salesdb.Queries
 }
@@ -45,7 +46,7 @@ type invoiceListPage struct {
 // invoicePage holds the complete invoice and the source selection for its links.
 type invoicePage struct {
 	Title   string
-	Invoice salesdb.GetInvoiceRow
+	Invoice salesdb.FindInvoiceDocumentsRow
 	Lines   []salesdb.ListInvoiceLinesRow
 	Sources sourceFilter
 }
@@ -78,12 +79,13 @@ type inactiveCustomersPage struct {
 	Customers []salesdb.ListInactiveCustomersRow
 }
 
-// newSite builds the HTTP handler for the demo database queries.
-func newSite(queries *salesdb.Queries) http.Handler {
+// NewHandler builds the reporting routes using queries supplied by the caller.
+func NewHandler(queries *salesdb.Queries) http.Handler {
 	s := site{queries: queries}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.listInvoices)
 	mux.HandleFunc("GET /invoices/{invoice}", s.invoice)
+	mux.HandleFunc("GET /invoices/{invoice}/{type}", s.invoice)
 	mux.HandleFunc("GET /salespeople/{salesperson}", s.salesperson)
 	mux.HandleFunc("GET /customers/{customer}", s.customer)
 	mux.HandleFunc("GET /inactive-customers", s.inactiveCustomers)
@@ -206,22 +208,30 @@ func (s site) inactiveCustomers(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// invoice loads the requested invoice within the selected sales sources and
-// returns all of its lines regardless of the list's SKU filter.
+// invoice loads the requested document and all of its lines within the selected
+// sources. If an old number-only URL matches multiple types, it opens the search
+// results so the user can choose the intended document.
 func (s site) invoice(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	selected := sourceSelection(r.URL.Query()["source"])
-	invoice, err := s.queries.GetInvoice(ctx, salesdb.GetInvoiceParams{
-		InvoiceNo: r.PathValue("invoice"), SalesSources: selected.sqlValue(),
+	number := r.PathValue("invoice")
+	documents, err := s.queries.FindInvoiceDocuments(ctx, salesdb.FindInvoiceDocumentsParams{
+		InvoiceNo: number, ErpInvoiceType: r.PathValue("type"), SalesSources: selected.sqlValue(),
 	})
-	if errors.Is(err, sql.ErrNoRows) {
-		http.NotFound(w, r)
-		return
-	}
 	if err != nil {
 		serverError(w, err)
 		return
 	}
+	switch len(documents) {
+	case 0:
+		http.NotFound(w, r)
+		return
+	case 2:
+		values := url.Values{"q": {number}, "source": selected}
+		http.Redirect(w, r, "/?"+values.Encode(), http.StatusFound)
+		return
+	}
+	invoice := documents[0]
 	lines, err := s.queries.ListInvoiceLines(ctx, invoice.OrderID)
 	if err != nil {
 		serverError(w, err)
@@ -321,19 +331,20 @@ func render(w http.ResponseWriter, name string, data any) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
 	if _, err := body.WriteTo(w); err != nil {
 		// The client may already have received part of the page.
-		log.Printf("write demo template %s: %v", name, err)
+		log.Printf("write report template %s: %v", name, err)
 	}
 }
 
 // serverError logs internal errors and serves a short, generic response.
 func serverError(w http.ResponseWriter, err error) {
-	log.Printf("serve demo: %v", err)
+	log.Printf("serve report: %v", err)
 	http.Error(w, "Unable to load this page.", http.StatusInternalServerError)
 }
 
-// money formats signed demo USD cents without using floating point.
+// money formats signed USD cents without using floating point.
 func money(cents int64) string {
 	if cents < 0 {
 		return fmt.Sprintf("-$%d.%02d", -(cents / 100), -(cents % 100))
@@ -354,7 +365,7 @@ func unitPrice(millionths int64) string {
 	return strings.TrimRight(fmt.Sprintf("$%d.%06d", millionths/perDollar, millionths%perDollar), "0")
 }
 
-// quantity formats signed demo thousandths without trailing zeros.
+// quantity formats signed thousandths without trailing zeros.
 func quantity(thousandths int64) string {
 	sign := ""
 	whole, fraction := thousandths/1000, thousandths%1000

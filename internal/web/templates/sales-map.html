@@ -100,7 +100,7 @@
           {{range .Invoices}}
           <tr>
             <td>
-              <a href="{{$.Sources.Selected.URL (printf "/invoices/%s" (pathEscape .InvoiceNo))}}">{{.InvoiceNo}}</a>
+              <a href="{{$.Sources.Selected.InvoiceURL .InvoiceNo .ErpInvoiceType}}">{{.InvoiceNo}}</a>{{if .ErpInvoiceType}} <small>{{.ErpInvoiceType}}</small>{{end}}
               <br><small><time datetime="{{.InvoiceDate}}">{{.InvoiceDate}}</time></small>
             </td>
             <td>

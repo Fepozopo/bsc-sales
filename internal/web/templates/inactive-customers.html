@@ -29,7 +29,7 @@
           <td><a href="{{$.Sources.Selected.URL (printf "/customers/%s" (pathEscape .CustomerNo))}}">{{.BillToName}}</a></td>
           <td>{{.CustomerNo}}</td>
           <td><time datetime="{{.PurchaseInvoiceDate}}">{{.PurchaseInvoiceDate}}</time></td>
-          <td><a href="{{$.Sources.Selected.URL (printf "/invoices/%s" (pathEscape .PurchaseInvoiceNo))}}">{{.PurchaseInvoiceNo}}</a></td>
+          <td><a href="{{$.Sources.Selected.InvoiceURL .PurchaseInvoiceNo .ErpInvoiceType}}">{{.PurchaseInvoiceNo}}</a>{{if .ErpInvoiceType}} <small>{{.ErpInvoiceType}}</small>{{end}}</td>
         </tr>
         {{end}}
       </tbody>

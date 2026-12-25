@@ -9,6 +9,91 @@ import (
 	"context"
 )
 
+const findInvoiceDocuments = `-- name: FindInvoiceDocuments :many
+SELECT o.order_id, o.invoice_no, o.erp_invoice_type, o.invoice_date, o.customer_no, o.bill_to_name,
+       s.salesperson_no, s.name AS salesperson_name, o.ship_to_name,
+       a.address1, a.address2, a.address3, a.city, a.state, a.zip, a.country, o.invoice_total
+FROM orders o
+JOIN salespeople s ON s.salesperson_no = o.salesperson_no
+JOIN ship_to_addresses a ON a.address_id = o.ship_to_address_id
+WHERE o.invoice_no = ?1
+  AND (CAST(?2 AS TEXT) = '' OR o.erp_invoice_type = ?2)
+  AND EXISTS (
+      SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = o.order_id
+      AND (CAST(?3 AS TEXT) = ''
+           OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(?3, ''))))
+  )
+LIMIT 2
+`
+
+type FindInvoiceDocumentsParams struct {
+	InvoiceNo      string
+	ErpInvoiceType string
+	SalesSources   string
+}
+
+type FindInvoiceDocumentsRow struct {
+	OrderID         int64
+	InvoiceNo       string
+	ErpInvoiceType  string
+	InvoiceDate     string
+	CustomerNo      string
+	BillToName      string
+	SalespersonNo   string
+	SalespersonName string
+	ShipToName      string
+	Address1        string
+	Address2        string
+	Address3        string
+	City            string
+	State           string
+	Zip             string
+	Country         string
+	InvoiceTotal    int64
+}
+
+// Two rows are enough to detect an ambiguous number-only URL.
+func (q *Queries) FindInvoiceDocuments(ctx context.Context, arg FindInvoiceDocumentsParams) ([]FindInvoiceDocumentsRow, error) {
+	rows, err := q.db.QueryContext(ctx, findInvoiceDocuments, arg.InvoiceNo, arg.ErpInvoiceType, arg.SalesSources)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []FindInvoiceDocumentsRow
+	for rows.Next() {
+		var i FindInvoiceDocumentsRow
+		if err := rows.Scan(
+			&i.OrderID,
+			&i.InvoiceNo,
+			&i.ErpInvoiceType,
+			&i.InvoiceDate,
+			&i.CustomerNo,
+			&i.BillToName,
+			&i.SalespersonNo,
+			&i.SalespersonName,
+			&i.ShipToName,
+			&i.Address1,
+			&i.Address2,
+			&i.Address3,
+			&i.City,
+			&i.State,
+			&i.Zip,
+			&i.Country,
+			&i.InvoiceTotal,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getCustomer = `-- name: GetCustomer :one
 SELECT o.customer_no, o.bill_to_name
 FROM orders o
@@ -27,69 +112,6 @@ func (q *Queries) GetCustomer(ctx context.Context, customerNo string) (GetCustom
 	row := q.db.QueryRowContext(ctx, getCustomer, customerNo)
 	var i GetCustomerRow
 	err := row.Scan(&i.CustomerNo, &i.BillToName)
-	return i, err
-}
-
-const getInvoice = `-- name: GetInvoice :one
-SELECT o.order_id, o.invoice_no, o.invoice_date, o.customer_no, o.bill_to_name,
-       s.salesperson_no, s.name AS salesperson_name, o.ship_to_name,
-       a.address1, a.address2, a.address3, a.city, a.state, a.zip, a.country, o.invoice_total
-FROM orders o
-JOIN salespeople s ON s.salesperson_no = o.salesperson_no
-JOIN ship_to_addresses a ON a.address_id = o.ship_to_address_id
-WHERE o.invoice_no = ?1
-  AND EXISTS (
-      SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = o.order_id
-      AND (CAST(?2 AS TEXT) = ''
-           OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(?2, ''))))
-  )
-`
-
-type GetInvoiceParams struct {
-	InvoiceNo    string
-	SalesSources string
-}
-
-type GetInvoiceRow struct {
-	OrderID         int64
-	InvoiceNo       string
-	InvoiceDate     string
-	CustomerNo      string
-	BillToName      string
-	SalespersonNo   string
-	SalespersonName string
-	ShipToName      string
-	Address1        string
-	Address2        string
-	Address3        string
-	City            string
-	State           string
-	Zip             string
-	Country         string
-	InvoiceTotal    int64
-}
-
-func (q *Queries) GetInvoice(ctx context.Context, arg GetInvoiceParams) (GetInvoiceRow, error) {
-	row := q.db.QueryRowContext(ctx, getInvoice, arg.InvoiceNo, arg.SalesSources)
-	var i GetInvoiceRow
-	err := row.Scan(
-		&i.OrderID,
-		&i.InvoiceNo,
-		&i.InvoiceDate,
-		&i.CustomerNo,
-		&i.BillToName,
-		&i.SalespersonNo,
-		&i.SalespersonName,
-		&i.ShipToName,
-		&i.Address1,
-		&i.Address2,
-		&i.Address3,
-		&i.City,
-		&i.State,
-		&i.Zip,
-		&i.Country,
-		&i.InvoiceTotal,
-	)
 	return i, err
 }
 
@@ -169,7 +191,7 @@ func (q *Queries) ListCustomerAddresses(ctx context.Context, customerNo string) 
 }
 
 const listCustomerInvoices = `-- name: ListCustomerInvoices :many
-SELECT o.invoice_no, o.invoice_date, o.ship_to_name,
+SELECT o.invoice_no, o.erp_invoice_type, o.invoice_date, o.ship_to_name,
        a.address1, a.address2, a.address3, a.city, a.state, a.zip, a.country, o.invoice_total
 FROM orders o
 JOIN ship_to_addresses a ON a.address_id = o.ship_to_address_id
@@ -182,7 +204,7 @@ WHERE o.customer_no = ?1
       AND (CAST(?5 AS TEXT) = ''
            OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(?5, ''))))
   )
-ORDER BY o.invoice_date DESC, o.invoice_no DESC
+ORDER BY o.invoice_date DESC, o.invoice_no DESC, o.erp_invoice_type
 `
 
 type ListCustomerInvoicesParams struct {
@@ -194,17 +216,18 @@ type ListCustomerInvoicesParams struct {
 }
 
 type ListCustomerInvoicesRow struct {
-	InvoiceNo    string
-	InvoiceDate  string
-	ShipToName   string
-	Address1     string
-	Address2     string
-	Address3     string
-	City         string
-	State        string
-	Zip          string
-	Country      string
-	InvoiceTotal int64
+	InvoiceNo      string
+	ErpInvoiceType string
+	InvoiceDate    string
+	ShipToName     string
+	Address1       string
+	Address2       string
+	Address3       string
+	City           string
+	State          string
+	Zip            string
+	Country        string
+	InvoiceTotal   int64
 }
 
 func (q *Queries) ListCustomerInvoices(ctx context.Context, arg ListCustomerInvoicesParams) ([]ListCustomerInvoicesRow, error) {
@@ -224,6 +247,7 @@ func (q *Queries) ListCustomerInvoices(ctx context.Context, arg ListCustomerInvo
 		var i ListCustomerInvoicesRow
 		if err := rows.Scan(
 			&i.InvoiceNo,
+			&i.ErpInvoiceType,
 			&i.InvoiceDate,
 			&i.ShipToName,
 			&i.Address1,
@@ -249,7 +273,7 @@ func (q *Queries) ListCustomerInvoices(ctx context.Context, arg ListCustomerInvo
 }
 
 const listCustomerItems = `-- name: ListCustomerItems :many
-SELECT o.invoice_no, o.invoice_date, l.item_code, l.item_code_desc, l.quantity_shipped
+SELECT o.invoice_no, o.erp_invoice_type, o.invoice_date, l.item_code, l.item_code_desc, l.quantity_shipped
 FROM orders o
 JOIN order_lines l ON l.order_id = o.order_id
 WHERE o.customer_no = ?1
@@ -261,7 +285,7 @@ WHERE o.customer_no = ?1
       AND (CAST(?5 AS TEXT) = ''
            OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(?5, ''))))
   )
-ORDER BY o.invoice_date DESC, o.invoice_no DESC, l.line_id
+ORDER BY o.invoice_date DESC, o.invoice_no DESC, o.erp_invoice_type, l.line_id
 `
 
 type ListCustomerItemsParams struct {
@@ -274,6 +298,7 @@ type ListCustomerItemsParams struct {
 
 type ListCustomerItemsRow struct {
 	InvoiceNo       string
+	ErpInvoiceType  string
 	InvoiceDate     string
 	ItemCode        string
 	ItemCodeDesc    string
@@ -297,6 +322,7 @@ func (q *Queries) ListCustomerItems(ctx context.Context, arg ListCustomerItemsPa
 		var i ListCustomerItemsRow
 		if err := rows.Scan(
 			&i.InvoiceNo,
+			&i.ErpInvoiceType,
 			&i.InvoiceDate,
 			&i.ItemCode,
 			&i.ItemCodeDesc,
@@ -317,7 +343,7 @@ func (q *Queries) ListCustomerItems(ctx context.Context, arg ListCustomerItemsPa
 
 const listInactiveCustomers = `-- name: ListInactiveCustomers :many
 WITH purchases AS (
-    SELECT customer_no, bill_to_name, invoice_no, invoice_date,
+    SELECT customer_no, bill_to_name, invoice_no, erp_invoice_type, invoice_date,
            ROW_NUMBER() OVER (
                PARTITION BY customer_no ORDER BY invoice_date DESC, invoice_no DESC
            ) AS recency
@@ -329,7 +355,7 @@ WITH purchases AS (
                OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(?2, ''))))
       )
 )
-SELECT customer_no, bill_to_name, invoice_no AS purchase_invoice_no, invoice_date AS purchase_invoice_date
+SELECT customer_no, bill_to_name, invoice_no AS purchase_invoice_no, erp_invoice_type, invoice_date AS purchase_invoice_date
 FROM purchases
 WHERE recency = 1 AND invoice_date <= CAST(?1 AS TEXT)
 ORDER BY invoice_date, bill_to_name, customer_no
@@ -344,6 +370,7 @@ type ListInactiveCustomersRow struct {
 	CustomerNo          string
 	BillToName          string
 	PurchaseInvoiceNo   string
+	ErpInvoiceType      string
 	PurchaseInvoiceDate string
 }
 
@@ -361,6 +388,7 @@ func (q *Queries) ListInactiveCustomers(ctx context.Context, arg ListInactiveCus
 			&i.CustomerNo,
 			&i.BillToName,
 			&i.PurchaseInvoiceNo,
+			&i.ErpInvoiceType,
 			&i.PurchaseInvoiceDate,
 		); err != nil {
 			return nil, err
@@ -421,7 +449,7 @@ func (q *Queries) ListInvoiceLines(ctx context.Context, orderID int64) ([]ListIn
 }
 
 const listInvoices = `-- name: ListInvoices :many
-SELECT o.invoice_no, o.invoice_date, o.customer_no, o.bill_to_name,
+SELECT o.invoice_no, o.erp_invoice_type, o.invoice_date, o.customer_no, o.bill_to_name,
        s.salesperson_no, s.name AS salesperson_name, a.city, a.state, a.zip, a.country,
        CAST(CASE WHEN CAST(?1 AS TEXT) = '' THEN o.invoice_total
                  ELSE (SELECT SUM(l.extension_amount) FROM order_lines l
@@ -447,7 +475,7 @@ WHERE (CAST(?2 AS TEXT) = '' OR o.customer_no = ?2
       AND (CAST(?7 AS TEXT) = ''
            OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(?7, ''))))
   )
-ORDER BY o.invoice_date DESC, o.invoice_no DESC
+ORDER BY o.invoice_date DESC, o.invoice_no DESC, o.erp_invoice_type
 `
 
 type ListInvoicesParams struct {
@@ -462,6 +490,7 @@ type ListInvoicesParams struct {
 
 type ListInvoicesRow struct {
 	InvoiceNo       string
+	ErpInvoiceType  string
 	InvoiceDate     string
 	CustomerNo      string
 	BillToName      string
@@ -495,6 +524,7 @@ func (q *Queries) ListInvoices(ctx context.Context, arg ListInvoicesParams) ([]L
 		var i ListInvoicesRow
 		if err := rows.Scan(
 			&i.InvoiceNo,
+			&i.ErpInvoiceType,
 			&i.InvoiceDate,
 			&i.CustomerNo,
 			&i.BillToName,

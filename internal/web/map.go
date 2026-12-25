@@ -1,4 +1,4 @@
-package main
+package web
 
 import (
 	"encoding/json"
@@ -72,7 +72,7 @@ type salesMapPage struct {
 	OffMapCount               int
 }
 
-var demoGeography = loadMapGeography()
+var usGeography = loadMapGeography()
 
 // loadMapGeography decodes checked-in geometry once at startup.
 func loadMapGeography() mapGeography {
@@ -107,16 +107,16 @@ func (s site) salesMap(w http.ResponseWriter, r *http.Request) {
 		ClearURL: mapURL(dateRange{}, "", nil, stateCode, zipCode),
 	}
 	if stateCode != "" {
-		index := slices.IndexFunc(demoGeography.States, func(state mapState) bool { return state.Code == stateCode })
+		index := slices.IndexFunc(usGeography.States, func(state mapState) bool { return state.Code == stateCode })
 		if index == -1 {
 			http.NotFound(w, r)
 			return
 		}
-		page.State = demoGeography.States[index]
+		page.State = usGeography.States[index]
 		page.StateURL = mapURL(dates, rep, sources.Selected, stateCode, "")
 	}
 	if zipCode != "" {
-		location, ok := demoGeography.location("US", stateCode, zipCode)
+		location, ok := usGeography.location("US", stateCode, zipCode)
 		if !ok || location.ZIP != zipCode {
 			http.NotFound(w, r)
 			return
@@ -141,7 +141,7 @@ func (s site) salesMap(w http.ResponseWriter, r *http.Request) {
 func (page *salesMapPage) populate(invoices []salesdb.ListInvoicesRow) {
 	totals := make(map[mapZIP]mapZIPReport)
 	for _, invoice := range invoices {
-		location, mapped := demoGeography.location(invoice.Country, invoice.State, invoice.Zip)
+		location, mapped := usGeography.location(invoice.Country, invoice.State, invoice.Zip)
 		if !mapped {
 			page.OffMapCount++
 		}
@@ -161,10 +161,10 @@ func (page *salesMapPage) populate(invoices []salesdb.ListInvoicesRow) {
 		page.NetSales += invoice.SalesAmount
 	}
 
-	x, y, scale := demoGeography.viewport(page.State)
-	width, height := demoGeography.Width*scale, demoGeography.Height*scale
+	x, y, scale := usGeography.viewport(page.State)
+	width, height := usGeography.Width*scale, usGeography.Height*scale
 	page.ViewBox = fmt.Sprintf("%.2f %.2f %.2f %.2f", x, y, width, height)
-	for _, state := range demoGeography.States {
+	for _, state := range usGeography.States {
 		bounds := state.Bounds
 		if bounds[2] < x || bounds[0] > x+width || bounds[3] < y || bounds[1] > y+height {
 			continue

@@ -38,7 +38,7 @@
       {{range .Invoices}}
       <tr>
         <td class="nowrap"><time datetime="{{.InvoiceDate}}">{{.InvoiceDate}}</time></td>
-        <td><a href="{{$.Sources.Selected.URL (printf "/invoices/%s" (pathEscape .InvoiceNo))}}">{{.InvoiceNo}}</a></td>
+        <td><a href="{{$.Sources.Selected.InvoiceURL .InvoiceNo .ErpInvoiceType}}">{{.InvoiceNo}}</a>{{if .ErpInvoiceType}} <small>{{.ErpInvoiceType}}</small>{{end}}</td>
         <td>{{.ShipToName}}<br><small>{{template "address" .}}</small></td>
         <td class="number">{{money .InvoiceTotal}}</td>
       </tr>
@@ -65,7 +65,7 @@
       <tr>
         <td class="nowrap"><time datetime="{{.InvoiceDate}}">{{.InvoiceDate}}</time></td>
         <td>{{.ItemCode}}</td><td>{{.ItemCodeDesc}}</td><td class="number">{{quantity .QuantityShipped}}</td>
-        <td><a href="{{$.Sources.Selected.URL (printf "/invoices/%s" (pathEscape .InvoiceNo))}}">{{.InvoiceNo}}</a></td>
+        <td><a href="{{$.Sources.Selected.InvoiceURL .InvoiceNo .ErpInvoiceType}}">{{.InvoiceNo}}</a>{{if .ErpInvoiceType}} <small>{{.ErpInvoiceType}}</small>{{end}}</td>
       </tr>
       {{end}}
     </tbody>

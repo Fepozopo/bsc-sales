@@ -55,7 +55,7 @@
         {{range .Invoices}}
         <tr>
           <td class="nowrap"><time datetime="{{.InvoiceDate}}">{{.InvoiceDate}}</time></td>
-          <td><a href="{{$.Sources.Selected.URL (printf "/invoices/%s" (pathEscape .InvoiceNo))}}">{{.InvoiceNo}}</a></td>
+          <td><a href="{{$.Sources.Selected.InvoiceURL .InvoiceNo .ErpInvoiceType}}">{{.InvoiceNo}}</a>{{if .ErpInvoiceType}} <small>{{.ErpInvoiceType}}</small>{{end}}</td>
           <td><a href="{{$.Sources.Selected.URL (printf "/customers/%s" (pathEscape .CustomerNo))}}">{{.BillToName}}</a> <small>{{.CustomerNo}}</small></td>
           <td>{{if $.Salesperson.SalespersonNo}}{{.SalespersonName}}{{else}}<a href="{{$.Sources.Selected.URL (printf "/salespeople/%s" (pathEscape .SalespersonNo))}}">{{.SalespersonName}}</a>{{end}} <small>{{.SalespersonNo}}</small></td>
           <td>{{.City}}, {{.State}}</td>

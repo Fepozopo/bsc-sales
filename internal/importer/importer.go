@@ -1,6 +1,6 @@
-// Package importdryrun validates staged ERP workbooks and can commit an approved
+// Package importer validates staged ERP workbooks and can commit an approved
 // batch to a private SQLite database.
-package importdryrun
+package importer
 
 import (
 	"context"
