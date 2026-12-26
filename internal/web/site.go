@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"database/sql"
 	"embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"html/template"
@@ -84,9 +85,7 @@ type customerPage struct {
 	Title           string
 	Customer        salesdb.GetCustomerRow
 	AddressSearch   string
-	AddressMatches  []customerAddressMatch
-	MoreAddresses   bool
-	ActiveAddress   salesdb.FindCustomerAddressesRow
+	ActiveAddress   salesdb.GetCustomerAddressRow
 	AllAddressesURL string
 	Dates           dateRange
 	Sources         sourceFilter
@@ -97,14 +96,6 @@ type customerPage struct {
 	InvoicePager    reportPage
 	ItemPager       reportPage
 }
-
-// customerAddressMatch pairs a historical ship-to address with its filter link.
-type customerAddressMatch struct {
-	salesdb.FindCustomerAddressesRow
-	URL string
-}
-
-const customerAddressResultLimit = 20
 
 // inactiveCustomersPage holds the cutoff, active source filter, and one page of matching customers.
 type inactiveCustomersPage struct {
@@ -340,7 +331,8 @@ func (s site) customer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var addressID int64
-	if selection := values.Get("address"); selection != "" {
+	addressSearch := strings.TrimSpace(values.Get("address_q"))
+	if selection := values.Get("address"); addressSearch == "" && selection != "" {
 		addressID, err = strconv.ParseInt(selection, 10, 64)
 		if err != nil || addressID <= 0 {
 			http.NotFound(w, r)
@@ -354,7 +346,7 @@ func (s site) customer(w http.ResponseWriter, r *http.Request) {
 	}
 	selected := sources.Selected.sqlValue()
 
-	// Read address choices and histories from the same snapshot during an import.
+	// Match addresses and read both histories from the same snapshot during an import.
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		serverError(w, err)
@@ -366,27 +358,24 @@ func (s site) customer(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 	queries := s.queries.WithTx(tx)
-	var active salesdb.FindCustomerAddressesRow
+	var active salesdb.GetCustomerAddressRow
+	var matchingIDs []int64
 	if addressID != 0 {
-		matches, err := queries.FindCustomerAddresses(ctx, salesdb.FindCustomerAddressesParams{
-			CustomerNo: customerNo, AddressID: addressID, ResultLimit: 1,
+		active, err = queries.GetCustomerAddress(ctx, salesdb.GetCustomerAddressParams{
+			CustomerNo: customerNo, AddressID: addressID,
 		})
-		if err != nil {
-			serverError(w, err)
-			return
-		}
-		if len(matches) == 0 {
+		if errors.Is(err, sql.ErrNoRows) {
 			http.NotFound(w, r)
 			return
 		}
-		active = matches[0]
-	}
-
-	addressSearch := strings.TrimSpace(values.Get("address_q"))
-	var addresses []salesdb.FindCustomerAddressesRow
-	if addressSearch != "" {
-		addresses, err = queries.FindCustomerAddresses(ctx, salesdb.FindCustomerAddressesParams{
-			CustomerNo: customerNo, AddressSearch: addressSearch, ResultLimit: customerAddressResultLimit + 1,
+		if err != nil {
+			serverError(w, err)
+			return
+		}
+		matchingIDs = []int64{addressID}
+	} else if addressSearch != "" {
+		matchingIDs, err = queries.SearchCustomerAddressIDs(ctx, salesdb.SearchCustomerAddressIDsParams{
+			CustomerNo: customerNo, AddressSearch: addressSearch,
 		})
 		if err != nil {
 			serverError(w, err)
@@ -394,8 +383,16 @@ func (s site) customer(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	var addressIDs string
+	switch {
+	case len(matchingIDs) > 0:
+		encoded, _ := json.Marshal(matchingIDs) // Integer slices always encode.
+		addressIDs = string(encoded)
+	case addressSearch != "":
+		addressIDs = "[]" // An empty match set must not turn off the address filter.
+	}
 	summary, err := queries.GetCustomerHistorySummary(ctx, salesdb.GetCustomerHistorySummaryParams{
-		CustomerNo: customerNo, AddressID: addressID, DateFrom: dates.DateFrom, DateTo: dates.DateTo,
+		CustomerNo: customerNo, AddressIds: addressIDs, DateFrom: dates.DateFrom, DateTo: dates.DateTo,
 		SalesSources: selected,
 	})
 	if err != nil {
@@ -416,7 +413,7 @@ func (s site) customer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	invoices, err := queries.ListCustomerInvoices(ctx, salesdb.ListCustomerInvoicesParams{
-		CustomerNo: customerNo, AddressID: addressID, DateFrom: dates.DateFrom, DateTo: dates.DateTo,
+		CustomerNo: customerNo, AddressIds: addressIDs, DateFrom: dates.DateFrom, DateTo: dates.DateTo,
 		SalesSources: selected, PageSize: reportPageSize, PageOffset: invoiceOffset,
 	})
 	if err != nil {
@@ -424,7 +421,7 @@ func (s site) customer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	items, err := queries.ListCustomerItems(ctx, salesdb.ListCustomerItemsParams{
-		CustomerNo: customerNo, AddressID: addressID, DateFrom: dates.DateFrom, DateTo: dates.DateTo,
+		CustomerNo: customerNo, AddressIds: addressIDs, DateFrom: dates.DateFrom, DateTo: dates.DateTo,
 		SalesSources: selected, PageSize: reportPageSize, PageOffset: itemOffset,
 	})
 	if err != nil {
@@ -439,9 +436,13 @@ func (s site) customer(w http.ResponseWriter, r *http.Request) {
 	if addressID != 0 {
 		filterValues.Set("address", strconv.FormatInt(addressID, 10))
 	}
+	if addressSearch != "" {
+		filterValues.Set("address_q", addressSearch)
+	}
 	customerURL := url.URL{Path: r.URL.Path, RawPath: r.URL.RawPath, RawQuery: filterValues.Encode()}
 	clearDatesURL := customerURL.String()
 	filterValues.Del("address")
+	filterValues.Del("address_q")
 	if dates.DateFrom != "" {
 		filterValues.Set("from", dates.DateFrom)
 	}
@@ -449,20 +450,11 @@ func (s site) customer(w http.ResponseWriter, r *http.Request) {
 		filterValues.Set("to", dates.DateTo)
 	}
 	customerURL.RawQuery = filterValues.Encode()
-	allAddressesURL := customerURL.String()
-	matchCount := min(len(addresses), customerAddressResultLimit)
-	addressMatches := make([]customerAddressMatch, 0, matchCount)
-	for _, address := range addresses[:matchCount] {
-		filterValues.Set("address", strconv.FormatInt(address.AddressID, 10))
-		customerURL.RawQuery = filterValues.Encode()
-		addressMatches = append(addressMatches, customerAddressMatch{FindCustomerAddressesRow: address, URL: customerURL.String()})
-	}
 
 	render(w, "customer.html", customerPage{
 		Title: customer.BillToName, Customer: customer, ActiveAddress: active,
-		AddressSearch: addressSearch, AddressMatches: addressMatches, MoreAddresses: len(addresses) > matchCount,
-		AllAddressesURL: allAddressesURL,
-		Dates:           dates, Sources: sources, ClearDatesURL: clearDatesURL,
+		AddressSearch: addressSearch, AllAddressesURL: customerURL.String(),
+		Dates: dates, Sources: sources, ClearDatesURL: clearDatesURL,
 		Invoices: invoices, Items: items, Summary: summary,
 		InvoicePager: invoiceNavigation.paginate(r, invoiceOffset, summary.InvoiceCount),
 		ItemPager:    itemNavigation.paginate(r, itemOffset, summary.ItemCount),

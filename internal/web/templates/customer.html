@@ -3,45 +3,23 @@
 <h1>{{.Customer.BillToName}}</h1>
 <p class="muted">Customer {{.Customer.CustomerNo}}</p>
 
-<section class="panel address-search" id="ship-to-filter" aria-labelledby="ship-to-heading">
-  <h2 id="ship-to-heading">Ship-to address</h2>
-  <p class="filter-note muted"><strong>Showing:</strong>
-    {{if .ActiveAddress.AddressID}}{{with .ActiveAddress}}{{if .ShipToName}}{{.ShipToName}} — {{end}}{{template "address" .}}{{end}}{{else}}All ship-to addresses{{end}}
-  </p>
-  {{if .ActiveAddress.AddressID}}<a href="{{.AllAddressesURL}}">Show all ship-to addresses</a>{{end}}
-  <form method="get" role="search" aria-label="Ship-to address search" action="/customers/{{pathEscape .Customer.CustomerNo}}#ship-to-filter">
-    {{if .ActiveAddress.AddressID}}<input type="hidden" name="address" value="{{.ActiveAddress.AddressID}}">{{end}}
-    {{with .Dates.DateFrom}}<input type="hidden" name="from" value="{{.}}">{{end}}
-    {{with .Dates.DateTo}}<input type="hidden" name="to" value="{{.}}">{{end}}
-    {{range .Sources.Selected}}<input type="hidden" name="source" value="{{.}}">{{end}}
-    <label for="address-query">Search by ship-to name, street, city, or ZIP</label>
-    <div class="field-action">
-      <input id="address-query" type="search" name="address_q" value="{{.AddressSearch}}" required>
-      <button type="submit">Search addresses</button>
-    </div>
-  </form>
-  {{if .AddressSearch}}
-    {{if .AddressMatches}}
-    <ul class="address-matches" aria-label="Matching ship-to addresses">
-      {{range .AddressMatches}}
-      <li><a href="{{.URL}}">{{if .ShipToName}}{{.ShipToName}} — {{end}}{{template "address" .}}</a></li>
-      {{end}}
-    </ul>
-    {{if .MoreAddresses}}<p class="filter-note muted">Showing the first {{len .AddressMatches}} matches. Add a street, suite, or ZIP to narrow your search.</p>{{end}}
-    {{else}}
-    <p class="filter-note muted">No ship-to addresses match your search.</p>
-    {{end}}
-  {{end}}
-</section>
-
 <form class="panel filters" method="get" action="/customers/{{pathEscape .Customer.CustomerNo}}" aria-label="Customer history filters">
   {{if .ActiveAddress.AddressID}}<input type="hidden" name="address" value="{{.ActiveAddress.AddressID}}">{{end}}
+  <label class="wide">Ship-to address
+    <input type="search" name="address_q" value="{{.AddressSearch}}" placeholder="Any part of a ship-to name, street, city, or ZIP">
+  </label>
   {{template "date-fields" .Dates}}
   {{template "source-fields" .Sources}}
   <div class="form-actions wide">
     <button type="submit">Apply filters</button>
     <a href="{{.ClearDatesURL}}">Clear dates</a>
+    {{if or .AddressSearch .ActiveAddress.AddressID}}<a href="{{.AllAddressesURL}}">Clear ship-to</a>{{end}}
   </div>
+  <p class="filter-note muted wide"><strong>Showing:</strong>
+    {{if .AddressSearch}}Ship-to addresses matching “{{.AddressSearch}}”
+    {{else if .ActiveAddress.AddressID}}{{with .ActiveAddress}}{{if .ShipToName}}{{.ShipToName}} — {{end}}{{template "address" .}}{{end}}
+    {{else}}All ship-to addresses{{end}}
+  </p>
 </form>
 
 <section class="history-section" aria-labelledby="invoice-history">

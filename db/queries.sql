@@ -127,34 +127,25 @@ WHERE recency = 1 AND invoice_date <= CAST(sqlc.arg(cutoff) AS TEXT)
 ORDER BY invoice_date, bill_to_name, customer_no
 LIMIT sqlc.arg(page_size) OFFSET sqlc.arg(page_offset);
 
--- name: FindCustomerAddresses :many
--- Keep reportable addresses available as independent filters, even if a source
--- selection currently has no invoices at that address.
--- Display the latest name per address, while also matching older ship-to names.
-WITH latest_at_address AS (
-    SELECT o.ship_to_address_id, o.ship_to_name,
-           MAX(INSTR(LOWER(o.ship_to_name), LOWER(sqlc.arg(address_search)))) OVER (
-               PARTITION BY o.ship_to_address_id
-           ) AS name_match,
-           ROW_NUMBER() OVER (
-               PARTITION BY o.ship_to_address_id
-               ORDER BY o.invoice_date DESC, o.invoice_no DESC, o.order_id
-           ) AS recency
-    FROM orders o
-    WHERE o.customer_no = sqlc.arg(customer_no)
-      AND (CAST(sqlc.arg(address_id) AS INTEGER) = 0 OR o.ship_to_address_id = sqlc.arg(address_id))
-      AND EXISTS (SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = o.order_id)
-)
+-- name: GetCustomerAddress :one
+-- Resolve the exact address for existing customer history links.
 SELECT a.address_id, a.address1, a.address2, a.address3, a.city, a.state, a.zip, a.country,
-       latest.ship_to_name
-FROM latest_at_address latest
-JOIN ship_to_addresses a ON a.address_id = latest.ship_to_address_id
-WHERE latest.recency = 1
-  AND (latest.name_match > 0
+       o.ship_to_name
+FROM orders o JOIN ship_to_addresses a ON a.address_id = o.ship_to_address_id
+WHERE o.customer_no = sqlc.arg(customer_no) AND o.ship_to_address_id = sqlc.arg(address_id)
+  AND EXISTS (SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = o.order_id)
+ORDER BY o.invoice_date DESC, o.invoice_no DESC, o.order_id
+LIMIT 1;
+
+-- name: SearchCustomerAddressIDs :many
+-- Match historical names and full addresses once, so a renamed location keeps its full history.
+SELECT DISTINCT o.ship_to_address_id
+FROM orders o JOIN ship_to_addresses a ON a.address_id = o.ship_to_address_id
+WHERE o.customer_no = sqlc.arg(customer_no)
+  AND (INSTR(LOWER(o.ship_to_name), LOWER(sqlc.arg(address_search))) > 0
        OR INSTR(LOWER(a.address1 || ' ' || a.address2 || ' ' || a.address3), LOWER(sqlc.arg(address_search))) > 0
        OR INSTR(LOWER(a.city || ' ' || a.state || ' ' || a.zip || ' ' || a.country), LOWER(sqlc.arg(address_search))) > 0)
-ORDER BY a.city, a.state, a.address1, a.address2, a.address3, a.zip, a.country, a.address_id
-LIMIT sqlc.arg(result_limit);
+  AND EXISTS (SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = o.order_id);
 
 -- name: GetCustomerHistorySummary :one
 -- Count lines through the order index without loading item descriptions.
@@ -164,7 +155,8 @@ SELECT COUNT(*) AS invoice_count,
        CAST(COALESCE(SUM((SELECT COUNT(*) FROM order_lines l WHERE l.order_id = o.order_id)), 0) AS INTEGER) AS item_count
 FROM orders o
 WHERE o.customer_no = sqlc.arg(customer_no)
-  AND (CAST(sqlc.arg(address_id) AS INTEGER) = 0 OR o.ship_to_address_id = sqlc.arg(address_id))
+  AND (CAST(sqlc.arg(address_ids) AS TEXT) = ''
+       OR o.ship_to_address_id IN (SELECT value FROM json_each(NULLIF(sqlc.arg(address_ids), ''))))
   AND (CAST(sqlc.arg(date_from) AS TEXT) = '' OR o.invoice_date >= sqlc.arg(date_from))
   AND (CAST(sqlc.arg(date_to) AS TEXT) = '' OR o.invoice_date <= sqlc.arg(date_to))
   AND EXISTS (
@@ -179,7 +171,8 @@ SELECT o.invoice_no, o.erp_invoice_type, o.invoice_date, o.ship_to_name,
 FROM orders o
 JOIN ship_to_addresses a ON a.address_id = o.ship_to_address_id
 WHERE o.customer_no = sqlc.arg(customer_no)
-  AND (CAST(sqlc.arg(address_id) AS INTEGER) = 0 OR o.ship_to_address_id = sqlc.arg(address_id))
+  AND (CAST(sqlc.arg(address_ids) AS TEXT) = ''
+       OR o.ship_to_address_id IN (SELECT value FROM json_each(NULLIF(sqlc.arg(address_ids), ''))))
   AND (CAST(sqlc.arg(date_from) AS TEXT) = '' OR o.invoice_date >= sqlc.arg(date_from))
   AND (CAST(sqlc.arg(date_to) AS TEXT) = '' OR o.invoice_date <= sqlc.arg(date_to))
   AND EXISTS (
@@ -195,7 +188,8 @@ SELECT o.invoice_no, o.erp_invoice_type, o.invoice_date, l.item_code, l.item_cod
 FROM orders o
 JOIN order_lines l ON l.order_id = o.order_id
 WHERE o.customer_no = sqlc.arg(customer_no)
-  AND (CAST(sqlc.arg(address_id) AS INTEGER) = 0 OR o.ship_to_address_id = sqlc.arg(address_id))
+  AND (CAST(sqlc.arg(address_ids) AS TEXT) = ''
+       OR o.ship_to_address_id IN (SELECT value FROM json_each(NULLIF(sqlc.arg(address_ids), ''))))
   AND (CAST(sqlc.arg(date_from) AS TEXT) = '' OR o.invoice_date >= sqlc.arg(date_from))
   AND (CAST(sqlc.arg(date_to) AS TEXT) = '' OR o.invoice_date <= sqlc.arg(date_to))
   AND EXISTS (

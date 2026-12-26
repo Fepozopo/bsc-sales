@@ -9,93 +9,6 @@ import (
 	"context"
 )
 
-const findCustomerAddresses = `-- name: FindCustomerAddresses :many
-WITH latest_at_address AS (
-    SELECT o.ship_to_address_id, o.ship_to_name,
-           MAX(INSTR(LOWER(o.ship_to_name), LOWER(?1))) OVER (
-               PARTITION BY o.ship_to_address_id
-           ) AS name_match,
-           ROW_NUMBER() OVER (
-               PARTITION BY o.ship_to_address_id
-               ORDER BY o.invoice_date DESC, o.invoice_no DESC, o.order_id
-           ) AS recency
-    FROM orders o
-    WHERE o.customer_no = ?3
-      AND (CAST(?4 AS INTEGER) = 0 OR o.ship_to_address_id = ?4)
-      AND EXISTS (SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = o.order_id)
-)
-SELECT a.address_id, a.address1, a.address2, a.address3, a.city, a.state, a.zip, a.country,
-       latest.ship_to_name
-FROM latest_at_address latest
-JOIN ship_to_addresses a ON a.address_id = latest.ship_to_address_id
-WHERE latest.recency = 1
-  AND (latest.name_match > 0
-       OR INSTR(LOWER(a.address1 || ' ' || a.address2 || ' ' || a.address3), LOWER(?1)) > 0
-       OR INSTR(LOWER(a.city || ' ' || a.state || ' ' || a.zip || ' ' || a.country), LOWER(?1)) > 0)
-ORDER BY a.city, a.state, a.address1, a.address2, a.address3, a.zip, a.country, a.address_id
-LIMIT ?2
-`
-
-type FindCustomerAddressesParams struct {
-	AddressSearch string
-	ResultLimit   int64
-	CustomerNo    string
-	AddressID     int64
-}
-
-type FindCustomerAddressesRow struct {
-	AddressID  int64
-	Address1   string
-	Address2   string
-	Address3   string
-	City       string
-	State      string
-	Zip        string
-	Country    string
-	ShipToName string
-}
-
-// Keep reportable addresses available as independent filters, even if a source
-// selection currently has no invoices at that address.
-// Display the latest name per address, while also matching older ship-to names.
-func (q *Queries) FindCustomerAddresses(ctx context.Context, arg FindCustomerAddressesParams) ([]FindCustomerAddressesRow, error) {
-	rows, err := q.db.QueryContext(ctx, findCustomerAddresses,
-		arg.AddressSearch,
-		arg.ResultLimit,
-		arg.CustomerNo,
-		arg.AddressID,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []FindCustomerAddressesRow
-	for rows.Next() {
-		var i FindCustomerAddressesRow
-		if err := rows.Scan(
-			&i.AddressID,
-			&i.Address1,
-			&i.Address2,
-			&i.Address3,
-			&i.City,
-			&i.State,
-			&i.Zip,
-			&i.Country,
-			&i.ShipToName,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const findInvoiceDocuments = `-- name: FindInvoiceDocuments :many
 SELECT o.order_id, o.invoice_no, o.erp_invoice_type, o.invoice_date, o.customer_no, o.bill_to_name,
        s.salesperson_no, s.name AS salesperson_name, o.ship_to_name,
@@ -202,6 +115,51 @@ func (q *Queries) GetCustomer(ctx context.Context, customerNo string) (GetCustom
 	return i, err
 }
 
+const getCustomerAddress = `-- name: GetCustomerAddress :one
+SELECT a.address_id, a.address1, a.address2, a.address3, a.city, a.state, a.zip, a.country,
+       o.ship_to_name
+FROM orders o JOIN ship_to_addresses a ON a.address_id = o.ship_to_address_id
+WHERE o.customer_no = ?1 AND o.ship_to_address_id = ?2
+  AND EXISTS (SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = o.order_id)
+ORDER BY o.invoice_date DESC, o.invoice_no DESC, o.order_id
+LIMIT 1
+`
+
+type GetCustomerAddressParams struct {
+	CustomerNo string
+	AddressID  int64
+}
+
+type GetCustomerAddressRow struct {
+	AddressID  int64
+	Address1   string
+	Address2   string
+	Address3   string
+	City       string
+	State      string
+	Zip        string
+	Country    string
+	ShipToName string
+}
+
+// Resolve the exact address for existing customer history links.
+func (q *Queries) GetCustomerAddress(ctx context.Context, arg GetCustomerAddressParams) (GetCustomerAddressRow, error) {
+	row := q.db.QueryRowContext(ctx, getCustomerAddress, arg.CustomerNo, arg.AddressID)
+	var i GetCustomerAddressRow
+	err := row.Scan(
+		&i.AddressID,
+		&i.Address1,
+		&i.Address2,
+		&i.Address3,
+		&i.City,
+		&i.State,
+		&i.Zip,
+		&i.Country,
+		&i.ShipToName,
+	)
+	return i, err
+}
+
 const getCustomerHistorySummary = `-- name: GetCustomerHistorySummary :one
 SELECT COUNT(*) AS invoice_count,
        CAST(COALESCE(SUM(o.invoice_total), 0) AS INTEGER) AS sales_total,
@@ -209,7 +167,8 @@ SELECT COUNT(*) AS invoice_count,
        CAST(COALESCE(SUM((SELECT COUNT(*) FROM order_lines l WHERE l.order_id = o.order_id)), 0) AS INTEGER) AS item_count
 FROM orders o
 WHERE o.customer_no = ?1
-  AND (CAST(?2 AS INTEGER) = 0 OR o.ship_to_address_id = ?2)
+  AND (CAST(?2 AS TEXT) = ''
+       OR o.ship_to_address_id IN (SELECT value FROM json_each(NULLIF(?2, ''))))
   AND (CAST(?3 AS TEXT) = '' OR o.invoice_date >= ?3)
   AND (CAST(?4 AS TEXT) = '' OR o.invoice_date <= ?4)
   AND EXISTS (
@@ -221,7 +180,7 @@ WHERE o.customer_no = ?1
 
 type GetCustomerHistorySummaryParams struct {
 	CustomerNo   string
-	AddressID    int64
+	AddressIds   string
 	DateFrom     string
 	DateTo       string
 	SalesSources string
@@ -238,7 +197,7 @@ type GetCustomerHistorySummaryRow struct {
 func (q *Queries) GetCustomerHistorySummary(ctx context.Context, arg GetCustomerHistorySummaryParams) (GetCustomerHistorySummaryRow, error) {
 	row := q.db.QueryRowContext(ctx, getCustomerHistorySummary,
 		arg.CustomerNo,
-		arg.AddressID,
+		arg.AddressIds,
 		arg.DateFrom,
 		arg.DateTo,
 		arg.SalesSources,
@@ -278,7 +237,8 @@ SELECT o.invoice_no, o.erp_invoice_type, o.invoice_date, o.ship_to_name,
 FROM orders o
 JOIN ship_to_addresses a ON a.address_id = o.ship_to_address_id
 WHERE o.customer_no = ?1
-  AND (CAST(?2 AS INTEGER) = 0 OR o.ship_to_address_id = ?2)
+  AND (CAST(?2 AS TEXT) = ''
+       OR o.ship_to_address_id IN (SELECT value FROM json_each(NULLIF(?2, ''))))
   AND (CAST(?3 AS TEXT) = '' OR o.invoice_date >= ?3)
   AND (CAST(?4 AS TEXT) = '' OR o.invoice_date <= ?4)
   AND EXISTS (
@@ -292,7 +252,7 @@ LIMIT ?7 OFFSET ?6
 
 type ListCustomerInvoicesParams struct {
 	CustomerNo   string
-	AddressID    int64
+	AddressIds   string
 	DateFrom     string
 	DateTo       string
 	SalesSources string
@@ -318,7 +278,7 @@ type ListCustomerInvoicesRow struct {
 func (q *Queries) ListCustomerInvoices(ctx context.Context, arg ListCustomerInvoicesParams) ([]ListCustomerInvoicesRow, error) {
 	rows, err := q.db.QueryContext(ctx, listCustomerInvoices,
 		arg.CustomerNo,
-		arg.AddressID,
+		arg.AddressIds,
 		arg.DateFrom,
 		arg.DateTo,
 		arg.SalesSources,
@@ -364,7 +324,8 @@ SELECT o.invoice_no, o.erp_invoice_type, o.invoice_date, l.item_code, l.item_cod
 FROM orders o
 JOIN order_lines l ON l.order_id = o.order_id
 WHERE o.customer_no = ?1
-  AND (CAST(?2 AS INTEGER) = 0 OR o.ship_to_address_id = ?2)
+  AND (CAST(?2 AS TEXT) = ''
+       OR o.ship_to_address_id IN (SELECT value FROM json_each(NULLIF(?2, ''))))
   AND (CAST(?3 AS TEXT) = '' OR o.invoice_date >= ?3)
   AND (CAST(?4 AS TEXT) = '' OR o.invoice_date <= ?4)
   AND EXISTS (
@@ -378,7 +339,7 @@ LIMIT ?7 OFFSET ?6
 
 type ListCustomerItemsParams struct {
 	CustomerNo   string
-	AddressID    int64
+	AddressIds   string
 	DateFrom     string
 	DateTo       string
 	SalesSources string
@@ -398,7 +359,7 @@ type ListCustomerItemsRow struct {
 func (q *Queries) ListCustomerItems(ctx context.Context, arg ListCustomerItemsParams) ([]ListCustomerItemsRow, error) {
 	rows, err := q.db.QueryContext(ctx, listCustomerItems,
 		arg.CustomerNo,
-		arg.AddressID,
+		arg.AddressIds,
 		arg.DateFrom,
 		arg.DateTo,
 		arg.SalesSources,
@@ -762,6 +723,45 @@ func (q *Queries) ListSalesSources(ctx context.Context) ([]string, error) {
 			return nil, err
 		}
 		items = append(items, sales_source)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const searchCustomerAddressIDs = `-- name: SearchCustomerAddressIDs :many
+SELECT DISTINCT o.ship_to_address_id
+FROM orders o JOIN ship_to_addresses a ON a.address_id = o.ship_to_address_id
+WHERE o.customer_no = ?1
+  AND (INSTR(LOWER(o.ship_to_name), LOWER(?2)) > 0
+       OR INSTR(LOWER(a.address1 || ' ' || a.address2 || ' ' || a.address3), LOWER(?2)) > 0
+       OR INSTR(LOWER(a.city || ' ' || a.state || ' ' || a.zip || ' ' || a.country), LOWER(?2)) > 0)
+  AND EXISTS (SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = o.order_id)
+`
+
+type SearchCustomerAddressIDsParams struct {
+	CustomerNo    string
+	AddressSearch string
+}
+
+// Match historical names and full addresses once, so a renamed location keeps its full history.
+func (q *Queries) SearchCustomerAddressIDs(ctx context.Context, arg SearchCustomerAddressIDsParams) ([]int64, error) {
+	rows, err := q.db.QueryContext(ctx, searchCustomerAddressIDs, arg.CustomerNo, arg.AddressSearch)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var ship_to_address_id int64
+		if err := rows.Scan(&ship_to_address_id); err != nil {
+			return nil, err
+		}
+		items = append(items, ship_to_address_id)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

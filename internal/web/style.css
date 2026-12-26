@@ -77,11 +77,6 @@ button:hover { background: #064b48; }
 .field-action, .form-actions { display: flex; align-items: end; gap: .65rem; }
 .form-actions { align-items: center; }
 .filter-note { margin: 0; overflow-wrap: anywhere; }
-.address-search { display: grid; gap: .65rem; margin-bottom: 1rem; }
-.address-search h2 { margin: 0; }
-.address-search form { max-width: 38rem; }
-.address-matches { margin: 0; padding-left: 1.3rem; }
-.address-matches li { padding-block: .25rem; overflow-wrap: anywhere; }
 .source-picker { position: relative; min-width: 0; border: 1px solid #8096a3; border-radius: .35rem; }
 .source-picker summary { padding: .55rem .65rem; cursor: pointer; font-size: .9rem; font-weight: 650; }
 .source-panel {
@@ -180,7 +175,7 @@ tfoot td { font-weight: 750; }
 }
 
 @media (max-width: 34rem) {
-  .home-search .field-action, .address-search .field-action { align-items: stretch; flex-direction: column; }
+  .home-search .field-action { align-items: stretch; flex-direction: column; }
   .main-nav a { padding-inline: .55rem; }
   table small { white-space: normal; }
 }
