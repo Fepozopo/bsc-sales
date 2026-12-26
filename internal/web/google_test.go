@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -22,8 +23,8 @@ import (
 	"golang.org/x/oauth2"
 )
 
-// TestGoogleSignIn verifies the browser flow with a local token endpoint, then
-// checks that revocation blocks even an already signed-in browser.
+// TestGoogleSignIn verifies the browser flow with a local token endpoint,
+// checks that sign-out is offered on reports, and verifies session revocation.
 func TestGoogleSignIn(t *testing.T) {
 	ctx := t.Context()
 	store, err := access.Open(ctx, filepath.Join(t.TempDir(), "access.sqlite"))
@@ -87,12 +88,8 @@ func TestGoogleSignIn(t *testing.T) {
 		},
 		verifier: oidc.NewVerifier(googleIssuer, &oidc.StaticKeySet{PublicKeys: []crypto.PublicKey{&key.PublicKey}}, &oidc.Config{ClientID: clientID}),
 	}
-	h := a.routes(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Context().Value(signedInEmailKey{}) != email {
-			t.Error("protected handler did not get the signed-in account")
-		}
-		w.WriteHeader(http.StatusOK)
-	}))
+	reports := testSite(t)
+	h := a.routes(reports)
 
 	request := func(method, path string, cookie *http.Cookie, want int) *httptest.ResponseRecorder {
 		t.Helper()
@@ -141,9 +138,25 @@ func TestGoogleSignIn(t *testing.T) {
 	if session == nil {
 		t.Fatal("successful sign-in did not set an HTTP-only session cookie")
 	}
-	request(http.MethodGet, "/invoices/123", session, http.StatusOK)
+	report := request(http.MethodGet, "/invoices", session, http.StatusOK)
+	header, _, _ := strings.Cut(report.Body.String(), "</header>")
+	requireText(t, header, email, `method="post" action="/logout"`, "Sign out")
+	if strings.Contains(getPage(t, reports, "/invoices", http.StatusOK), `action="/logout"`) {
+		t.Error("local preview unexpectedly offers sign-out")
+	}
+	logout := request(http.MethodPost, "/logout", session, http.StatusSeeOther)
+	if logout.Header().Get("Location") != "/login" {
+		t.Errorf("sign-out redirects to %q, want /login", logout.Header().Get("Location"))
+	}
+	request(http.MethodGet, "/invoices", session, http.StatusSeeOther)
+
+	// Keep a separate active session to exercise operator revocation.
+	token, err := store.CreateSession(ctx, email, subject, false, time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := store.SetApproval(ctx, email, "", false); err != nil {
 		t.Fatal(err)
 	}
-	request(http.MethodGet, "/invoices/123", session, http.StatusSeeOther)
+	request(http.MethodGet, "/invoices", &http.Cookie{Name: sessionCookie, Value: token}, http.StatusSeeOther)
 }

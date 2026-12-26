@@ -63,7 +63,8 @@ type mapTotals struct {
 // salesMapPage describes the map, controls, and invoice results at the current zoom level.
 type salesMapPage struct {
 	mapTotals
-	Title, ViewBox            string
+	Header                    headerData
+	ViewBox                   string
 	Dates                     dateRange
 	Salesperson               string
 	Sources                   sourceFilter
@@ -113,7 +114,8 @@ func (s site) salesMap(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	page := salesMapPage{
-		Title: "Sales map", Dates: dates, Salesperson: rep, Sources: sources,
+		Header: pageHeader(r, "Sales map", "sales-map", sources.Selected),
+		Dates:  dates, Salesperson: rep, Sources: sources,
 		USURL:    mapURL(dates, rep, sources.Selected, "", ""),
 		ClearURL: mapURL(dateRange{}, "", nil, stateCode, zipCode),
 	}

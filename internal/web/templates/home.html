@@ -1,4 +1,4 @@
-{{template "header" (pageHeader .Title .Sources.Selected "home")}}
+{{template "header" .}}
 <section class="home-hero" aria-labelledby="home-title">
   <p class="eyebrow">Sales workspace</p>
   <h1 id="home-title">Find an invoice or customer</h1>
@@ -38,10 +38,4 @@
     </a>
   </div>
 </section>
-{{if .SignedInEmail}}
-<form method="post" action="/logout">
-  <span class="muted">Signed in as {{.SignedInEmail}}</span>
-  <button type="submit">Sign out</button>
-</form>
-{{end}}
 {{template "footer"}}

@@ -9,15 +9,23 @@
 <body>
   <header class="masthead">
     <div class="wrap masthead-inner">
-      <a class="brand" href="/"{{if eq .Section "home"}} aria-current="page"{{end}}>
-        <span class="brand-mark" aria-hidden="true">BSC</span>
-        <span>Sales Explorer</span>
-      </a>
-      <nav class="main-nav" aria-label="Main navigation">
-        <a href="{{.Sources.URL "/invoices"}}"{{if eq .Section "invoices"}} aria-current="true"{{end}}>Invoices</a>
-        <a href="{{.Sources.URL "/inactive-customers"}}"{{if eq .Section "inactive-customers"}} aria-current="page"{{end}}>Inactive customers</a>
-        <a href="{{.Sources.URL "/sales-map"}}"{{if eq .Section "sales-map"}} aria-current="true"{{end}}>Sales map</a>
-      </nav>
+      <div class="masthead-links">
+        <a class="brand" href="/"{{if eq .Section "home"}} aria-current="page"{{end}}>
+          <span class="brand-mark" aria-hidden="true">BSC</span>
+          <span>Sales Explorer</span>
+        </a>
+        <nav class="main-nav" aria-label="Main navigation">
+          <a href="{{.Sources.URL "/invoices"}}"{{if eq .Section "invoices"}} aria-current="true"{{end}}>Invoices</a>
+          <a href="{{.Sources.URL "/inactive-customers"}}"{{if eq .Section "inactive-customers"}} aria-current="page"{{end}}>Inactive customers</a>
+          <a href="{{.Sources.URL "/sales-map"}}"{{if eq .Section "sales-map"}} aria-current="true"{{end}}>Sales map</a>
+        </nav>
+      </div>
+      {{if .SignedInEmail}}
+      <form class="masthead-account" method="post" action="/logout">
+        <span class="masthead-email" title="{{.SignedInEmail}}">{{.SignedInEmail}}</span>
+        <button type="submit">Sign out</button>
+      </form>
+      {{end}}
     </div>
   </header>
   <main class="wrap">

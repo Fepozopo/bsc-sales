@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="login-document">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -7,12 +7,15 @@
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-  <main>
-    <h1>BSC Sales Explorer</h1>
-    <p>Use the Google account approved for your Sales Explorer access.</p>
-    <form method="post" action="/auth/google">
-      <button type="submit">Sign in with Google</button>
-    </form>
+  <main class="login">
+    <section class="panel login-card" aria-labelledby="login-title">
+      <p class="eyebrow">Private sales workspace</p>
+      <h1 id="login-title">BSC Sales Explorer</h1>
+      <p class="muted">Sign in with your approved Google account.</p>
+      <form method="post" action="/auth/google">
+        <button type="submit">Sign in with Google</button>
+      </form>
+    </section>
   </main>
 </body>
 </html>

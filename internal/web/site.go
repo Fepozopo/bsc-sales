@@ -25,7 +25,6 @@ var assets embed.FS
 var templates = template.Must(template.New("").Funcs(template.FuncMap{
 	"money":      money,
 	"groupedInt": groupedInt,
-	"pageHeader": pageHeader,
 	"unitPrice":  unitPrice,
 	"pathEscape": url.PathEscape,
 	"quantity":   quantity,
@@ -37,28 +36,23 @@ type site struct {
 	queries *salesdb.Queries
 }
 
-// headerData holds the document title, reporting selection, and active navigation section.
+// headerData holds the title, navigation state, and signed-in account for a page.
 type headerData struct {
-	Title   string
-	Sources sourceSelection
-	Section string
-}
-
-// pageHeader supplies the shared header with the section chosen by each page template.
-func pageHeader(title string, sources sourceSelection, section string) headerData {
-	return headerData{Title: title, Sources: sources, Section: section}
-}
-
-// homePage supplies the header and current account for the landing page.
-type homePage struct {
 	Title         string
-	Sources       sourceFilter
+	Sources       sourceSelection
+	Section       string
 	SignedInEmail string
+}
+
+// pageHeader builds the shared navigation for the requested section and account.
+func pageHeader(r *http.Request, title, section string, sources sourceSelection) headerData {
+	email, _ := r.Context().Value(signedInEmailKey{}).(string)
+	return headerData{Title: title, Sources: sources, Section: section, SignedInEmail: email}
 }
 
 // invoiceListPage holds invoice results for the explorer or a single salesperson.
 type invoiceListPage struct {
-	Title       string
+	Header      headerData
 	Filters     salesdb.ListInvoicesParams
 	Sources     sourceFilter
 	Salesperson salesdb.Salesperson
@@ -69,7 +63,7 @@ type invoiceListPage struct {
 
 // invoicePage holds the complete invoice and the source selection for its links.
 type invoicePage struct {
-	Title   string
+	Header  headerData
 	Invoice salesdb.FindInvoiceDocumentsRow
 	Lines   []salesdb.ListInvoiceLinesRow
 	Sources sourceFilter
@@ -83,7 +77,7 @@ type dateRange struct {
 
 // customerPage holds a customer's filters, paged histories, and full filtered summary.
 type customerPage struct {
-	Title           string
+	Header          headerData
 	Customer        salesdb.GetCustomerRow
 	AddressSearch   string
 	ActiveAddress   salesdb.GetCustomerAddressRow
@@ -100,7 +94,7 @@ type customerPage struct {
 
 // inactiveCustomersPage holds the cutoff, active source filter, and one page of matching customers.
 type inactiveCustomersPage struct {
-	Title     string
+	Header    headerData
 	Cutoff    string
 	Sources   sourceFilter
 	Customers []salesdb.ListInactiveCustomersRow
@@ -131,8 +125,7 @@ func home(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/invoices?"+r.URL.RawQuery, http.StatusFound)
 		return
 	}
-	email, _ := r.Context().Value(signedInEmailKey{}).(string)
-	render(w, "home.html", homePage{Title: "Home", SignedInEmail: email})
+	render(w, "home.html", pageHeader(r, "Home", "home", nil))
 }
 
 // listInvoices validates the explorer filters and renders the matching invoices.
@@ -150,7 +143,7 @@ func (s site) listInvoices(w http.ResponseWriter, r *http.Request) {
 		Salesperson: strings.TrimSpace(values.Get("salesperson")),
 		Sku:         strings.TrimSpace(values.Get("sku")),
 	}
-	s.showInvoices(w, r, invoiceListPage{Title: "Invoices", Filters: filters})
+	s.showInvoices(w, r, "Invoices", invoiceListPage{Filters: filters})
 }
 
 // parseDateRange validates the optional from and to query parameters for invoice filters.
@@ -186,17 +179,17 @@ func (s site) salesperson(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	s.showInvoices(w, r, invoiceListPage{
-		Title: rep.Name, Salesperson: rep,
+	s.showInvoices(w, r, rep.Name, invoiceListPage{
+		Salesperson: rep,
 		Filters: salesdb.ListInvoicesParams{
 			SalespersonNo: rep.SalespersonNo, DateFrom: dates.DateFrom, DateTo: dates.DateTo,
 		},
 	})
 }
 
-// showInvoices fetches one page of matching invoices with the totals for all
-// matches under the active filters.
-func (s site) showInvoices(w http.ResponseWriter, r *http.Request, page invoiceListPage) {
+// showInvoices renders a titled page of invoices with totals for all matches
+// under the active filters.
+func (s site) showInvoices(w http.ResponseWriter, r *http.Request, title string, page invoiceListPage) {
 	offset, ok := reportNavigation.offset(w, r)
 	if !ok {
 		return
@@ -205,6 +198,7 @@ func (s site) showInvoices(w http.ResponseWriter, r *http.Request, page invoiceL
 	if !ok {
 		return
 	}
+	page.Header = pageHeader(r, title, "invoices", sources.Selected)
 	page.Sources = sources
 	page.Filters.SalesSources = sources.Selected.sqlValue()
 	page.Filters.PageSize = reportPageSize
@@ -265,7 +259,8 @@ func (s site) inactiveCustomers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	render(w, "inactive-customers.html", inactiveCustomersPage{
-		Title: "Inactive customers", Cutoff: cutoff, Sources: sources, Customers: customers, Pager: pager,
+		Header: pageHeader(r, "Inactive customers", "inactive-customers", sources.Selected),
+		Cutoff: cutoff, Sources: sources, Customers: customers, Pager: pager,
 	})
 }
 
@@ -299,7 +294,8 @@ func (s site) invoice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	render(w, "invoice.html", invoicePage{
-		Title: "Invoice " + invoice.InvoiceNo, Invoice: invoice, Lines: lines,
+		Header:  pageHeader(r, "Invoice "+invoice.InvoiceNo, "invoices", selected),
+		Invoice: invoice, Lines: lines,
 		Sources: sourceFilter{Selected: selected},
 	})
 }
@@ -454,7 +450,8 @@ func (s site) customer(w http.ResponseWriter, r *http.Request) {
 	customerURL.RawQuery = filterValues.Encode()
 
 	render(w, "customer.html", customerPage{
-		Title: customer.BillToName, Customer: customer, ActiveAddress: active,
+		Header:   pageHeader(r, customer.BillToName, "invoices", sources.Selected),
+		Customer: customer, ActiveAddress: active,
 		AddressSearch: addressSearch, AllAddressesURL: customerURL.String(),
 		Dates: dates, Sources: sources, ClearDatesURL: clearDatesURL,
 		Invoices: invoices, Items: items, Summary: summary,

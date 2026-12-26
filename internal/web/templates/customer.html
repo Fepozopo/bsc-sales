@@ -1,4 +1,4 @@
-{{template "header" (pageHeader .Title .Sources.Selected "invoices")}}
+{{template "header" .Header}}
 <p class="back"><a href="{{.Sources.Selected.URL "/invoices"}}">← Invoice explorer</a></p>
 <h1>{{.Customer.BillToName}}</h1>
 <p class="muted">Customer {{.Customer.CustomerNo}}</p>

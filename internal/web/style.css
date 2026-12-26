@@ -22,7 +22,8 @@ button, select { cursor: pointer; }
 
 .wrap { max-width: 82rem; margin-inline: auto; padding-inline: clamp(1rem, 4vw, 3rem); }
 .masthead { background: var(--navy); color: white; border-bottom: 1px solid #284858; }
-.masthead-inner { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem 2.5rem; padding-block: .85rem; }
+.masthead-inner { display: flex; align-items: flex-start; gap: .75rem; padding-block: .85rem; }
+.masthead-links { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem 2.5rem; min-width: 0; }
 .brand { display: inline-flex; align-items: center; gap: .65rem; color: white; font-weight: 750; text-decoration: none; }
 .brand-mark { padding: .35rem .45rem; border-radius: .45rem; background: #adf0dc; color: var(--navy); font-size: .8rem; letter-spacing: .07em; }
 .main-nav { display: flex; flex-wrap: wrap; gap: .25rem; }
@@ -30,6 +31,10 @@ button, select { cursor: pointer; }
 .main-nav a:hover { background: #213d50; color: white; }
 .main-nav a[aria-current] { background: #284859; color: #e0fff5; box-shadow: inset 0 -2px #7bdcc1; }
 .masthead :focus-visible { outline-color: #adf0dc; }
+.masthead-account { display: flex; flex: none; align-items: center; gap: .65rem; margin-inline-start: auto; }
+.masthead-email { max-width: 16ch; overflow: hidden; color: #d7e5ed; font-size: .85rem; text-overflow: ellipsis; white-space: nowrap; }
+.masthead-account button { min-height: 2.25rem; border-color: #608091; background: transparent; font-size: .9rem; }
+.masthead-account button:hover { background: #213d50; }
 main { padding-block: clamp(1.5rem, 4vw, 3rem) 4rem; }
 h1, h2 { margin: 0 0 .4em; line-height: 1.15; }
 h1 { font-size: clamp(2rem, 5vw, 2.8rem); letter-spacing: -.04em; }
@@ -40,6 +45,11 @@ p { margin: 0 0 1rem; }
 
 .panel, .table-frame { border: 1px solid var(--border); border-radius: .75rem; background: var(--paper); }
 .panel { padding: clamp(1rem, 2.4vw, 1.5rem); box-shadow: var(--shadow); }
+.login-document { scrollbar-gutter: auto; }
+.login { display: grid; min-height: 100dvh; place-items: center; padding: 1.25rem; }
+.login-card { width: min(100%, 30rem); padding: clamp(1.5rem, 5vw, 3rem); text-align: center; }
+.login-card h1 { text-wrap: balance; }
+.login-card button { margin-top: .5rem; padding-inline: 1rem; }
 .page-intro { margin-bottom: 1.5rem; }
 .home-hero {
   padding: clamp(1.5rem, 5vw, 3.75rem);
@@ -172,6 +182,7 @@ tfoot td { font-weight: 750; }
 @media (max-width: 54rem) {
   .filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .map-layout { grid-template-columns: 1fr; }
+  .masthead-email { display: none; }
 }
 
 @media (max-width: 34rem) {
