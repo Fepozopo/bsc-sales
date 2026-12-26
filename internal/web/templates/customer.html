@@ -26,10 +26,11 @@
 <section class="history-section" aria-labelledby="invoice-history">
 <h2 id="invoice-history">Invoice history</h2>
 <div class="summary">
-  <p>Latest invoice <strong>{{if .Invoices}}{{with index .Invoices 0}}<time datetime="{{.InvoiceDate}}">{{.InvoiceDate}}</time>{{end}}{{else}}—{{end}}</strong></p>
-  <p>Total sales <strong>{{money .SalesTotal}}</strong></p>
+  <p>Latest invoice <strong>{{with .Summary.LatestInvoice}}<time datetime="{{.}}">{{.}}</time>{{else}}—{{end}}</strong></p>
+  <p>Total sales <strong>{{money .Summary.SalesTotal}}</strong></p>
 </div>
 {{if .Invoices}}
+{{template "pagination" .InvoicePager}}
 <div class="table-frame" tabindex="0" role="region" aria-label="Customer invoice history">
   <table>
     <thead>
@@ -47,6 +48,7 @@
     </tbody>
   </table>
 </div>
+{{template "pagination" .InvoicePager}}
 {{else}}
 <p class="panel">No invoices match the selected filters.</p>
 {{end}}
@@ -55,6 +57,7 @@
 <section class="history-section" aria-labelledby="item-history">
 <h2 id="item-history">Item history</h2>
 {{if .Items}}
+{{template "pagination" .ItemPager}}
 <div class="table-frame" tabindex="0" role="region" aria-label="Customer item history">
   <table>
     <thead>
@@ -74,6 +77,7 @@
     </tbody>
   </table>
 </div>
+{{template "pagination" .ItemPager}}
 {{else}}
 <p class="panel">No items match the selected filters.</p>
 {{end}}

@@ -79,7 +79,7 @@ type dateRange struct {
 	DateTo   string
 }
 
-// customerPage holds one customer's filters, matching histories, and sales total.
+// customerPage holds a customer's filters, paged histories, and full filtered summary.
 type customerPage struct {
 	Title         string
 	Customer      salesdb.GetCustomerRow
@@ -90,15 +90,18 @@ type customerPage struct {
 	ClearDatesURL string
 	Invoices      []salesdb.ListCustomerInvoicesRow
 	Items         []salesdb.ListCustomerItemsRow
-	SalesTotal    int64
+	Summary       salesdb.GetCustomerHistorySummaryRow
+	InvoicePager  reportPage
+	ItemPager     reportPage
 }
 
-// inactiveCustomersPage holds the cutoff date and customers whose latest purchase meets it.
+// inactiveCustomersPage holds the cutoff, active source filter, and one page of matching customers.
 type inactiveCustomersPage struct {
 	Title     string
 	Cutoff    string
 	Sources   sourceFilter
 	Customers []salesdb.ListInactiveCustomersRow
+	Pager     reportPage
 }
 
 // NewHandler returns the home and reporting routes, using db for report queries.
@@ -190,7 +193,7 @@ func (s site) salesperson(w http.ResponseWriter, r *http.Request) {
 // showInvoices fetches one page of matching invoices with the totals for all
 // matches under the active filters.
 func (s site) showInvoices(w http.ResponseWriter, r *http.Request, page invoiceListPage) {
-	offset, ok := pageOffset(w, r)
+	offset, ok := reportNavigation.offset(w, r)
 	if !ok {
 		return
 	}
@@ -209,18 +212,22 @@ func (s site) showInvoices(w http.ResponseWriter, r *http.Request, page invoiceL
 	}
 	page.Invoices = invoices
 	if len(invoices) > 0 {
-		page.Pager = paginate(r, offset, invoices[0].MatchCount)
+		page.Pager = reportNavigation.paginate(r, offset, invoices[0].MatchCount)
 		page.SalesTotal = invoices[0].MatchSales
 	} else if offset > 0 {
-		http.Redirect(w, r, pageURL(r, 1), http.StatusFound)
+		http.Redirect(w, r, reportNavigation.url(r, 1), http.StatusFound)
 		return
 	}
 	render(w, "invoices.html", page)
 }
 
-// inactiveCustomers lists customers whose latest purchase in the selected
-// sales sources meets the cutoff.
+// inactiveCustomers renders one page of customers whose latest purchase in the
+// selected sales sources meets the cutoff, with the total across all pages.
 func (s site) inactiveCustomers(w http.ResponseWriter, r *http.Request) {
+	offset, ok := reportNavigation.offset(w, r)
+	if !ok {
+		return
+	}
 	cutoff := r.URL.Query().Get("cutoff")
 	if cutoff == "" {
 		today := time.Now()
@@ -240,13 +247,21 @@ func (s site) inactiveCustomers(w http.ResponseWriter, r *http.Request) {
 	}
 	customers, err := s.queries.ListInactiveCustomers(r.Context(), salesdb.ListInactiveCustomersParams{
 		Cutoff: cutoff, SalesSources: sources.Selected.sqlValue(),
+		PageSize: reportPageSize, PageOffset: offset,
 	})
 	if err != nil {
 		serverError(w, err)
 		return
 	}
+	var pager reportPage
+	if len(customers) > 0 {
+		pager = reportNavigation.paginate(r, offset, customers[0].MatchCount)
+	} else if offset > 0 {
+		http.Redirect(w, r, reportNavigation.url(r, 1), http.StatusFound)
+		return
+	}
 	render(w, "inactive-customers.html", inactiveCustomersPage{
-		Title: "Inactive customers", Cutoff: cutoff, Sources: sources, Customers: customers,
+		Title: "Inactive customers", Cutoff: cutoff, Sources: sources, Customers: customers, Pager: pager,
 	})
 }
 
@@ -285,9 +300,17 @@ func (s site) invoice(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// customer renders invoice and item history and totals for a customer,
-// optionally filtered by sales source, address, and dates.
+// customer renders independently paged invoice and item histories and their
+// full summary under the selected sales sources, address, and dates.
 func (s site) customer(w http.ResponseWriter, r *http.Request) {
+	invoiceOffset, ok := invoiceNavigation.offset(w, r)
+	if !ok {
+		return
+	}
+	itemOffset, ok := itemNavigation.offset(w, r)
+	if !ok {
+		return
+	}
 	ctx := r.Context()
 	customerNo := r.PathValue("customer")
 	customer, err := s.queries.GetCustomer(ctx, customerNo)
@@ -329,7 +352,20 @@ func (s site) customer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	selected := sources.Selected.sqlValue()
-	invoices, err := s.queries.ListCustomerInvoices(ctx, salesdb.ListCustomerInvoicesParams{
+
+	// Keep both histories and their summary on the same snapshot during an import.
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	defer func() {
+		if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
+			log.Printf("close customer history read transaction: %v", err)
+		}
+	}()
+	queries := s.queries.WithTx(tx)
+	summary, err := queries.GetCustomerHistorySummary(ctx, salesdb.GetCustomerHistorySummaryParams{
 		CustomerNo: customerNo, AddressID: active.AddressID, DateFrom: dates.DateFrom, DateTo: dates.DateTo,
 		SalesSources: selected,
 	})
@@ -337,17 +373,38 @@ func (s site) customer(w http.ResponseWriter, r *http.Request) {
 		serverError(w, err)
 		return
 	}
-	items, err := s.queries.ListCustomerItems(ctx, salesdb.ListCustomerItemsParams{
+	invoicePageMissing := invoiceOffset > 0 && invoiceOffset >= summary.InvoiceCount
+	itemPageMissing := itemOffset > 0 && itemOffset >= summary.ItemCount
+	if invoicePageMissing || itemPageMissing {
+		if invoicePageMissing {
+			values.Del(invoiceNavigation.param)
+		}
+		if itemPageMissing {
+			values.Del(itemNavigation.param)
+		}
+		location := url.URL{Path: r.URL.Path, RawPath: r.URL.RawPath, RawQuery: values.Encode()}
+		http.Redirect(w, r, location.String(), http.StatusFound)
+		return
+	}
+	invoices, err := queries.ListCustomerInvoices(ctx, salesdb.ListCustomerInvoicesParams{
 		CustomerNo: customerNo, AddressID: active.AddressID, DateFrom: dates.DateFrom, DateTo: dates.DateTo,
-		SalesSources: selected,
+		SalesSources: selected, PageSize: reportPageSize, PageOffset: invoiceOffset,
 	})
 	if err != nil {
 		serverError(w, err)
 		return
 	}
-	var total int64
-	for _, invoice := range invoices {
-		total += invoice.InvoiceTotal
+	items, err := queries.ListCustomerItems(ctx, salesdb.ListCustomerItemsParams{
+		CustomerNo: customerNo, AddressID: active.AddressID, DateFrom: dates.DateFrom, DateTo: dates.DateTo,
+		SalesSources: selected, PageSize: reportPageSize, PageOffset: itemOffset,
+	})
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		serverError(w, err)
+		return
 	}
 	clearDates := url.Values{"source": sources.Selected}
 	if active.AddressID != 0 {
@@ -360,7 +417,9 @@ func (s site) customer(w http.ResponseWriter, r *http.Request) {
 	render(w, "customer.html", customerPage{
 		Title: customer.BillToName, Customer: customer, Addresses: addresses, ActiveAddress: active,
 		Dates: dates, Sources: sources, ClearDatesURL: clearDatesURL,
-		Invoices: invoices, Items: items, SalesTotal: total,
+		Invoices: invoices, Items: items, Summary: summary,
+		InvoicePager: invoiceNavigation.paginate(r, invoiceOffset, summary.InvoiceCount),
+		ItemPager:    itemNavigation.paginate(r, itemOffset, summary.ItemCount),
 	})
 }
 

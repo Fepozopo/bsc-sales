@@ -102,7 +102,7 @@ func (s site) salesMap(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	offset, ok := pageOffset(w, r)
+	offset, ok := reportNavigation.offset(w, r)
 	if !ok {
 		return
 	}
@@ -165,10 +165,10 @@ func (s site) salesMap(w http.ResponseWriter, r *http.Request) {
 		rows = int64(len(page.ZIPs))
 	}
 	if offset > 0 && offset >= rows {
-		http.Redirect(w, r, pageURL(r, 1), http.StatusFound)
+		http.Redirect(w, r, reportNavigation.url(r, 1), http.StatusFound)
 		return
 	}
-	page.Pager = paginate(r, offset, rows)
+	page.Pager = reportNavigation.paginate(r, offset, rows)
 	if len(addressIDs) > 0 {
 		ids, _ := json.Marshal(addressIDs) // A slice of integers always encodes.
 		page.Invoices, err = queries.ListInvoices(ctx, salesdb.ListInvoicesParams{

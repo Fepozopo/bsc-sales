@@ -15,9 +15,10 @@
 
 <section aria-label="Inactive customer results">
   <div class="summary">
-    <p>{{len .Customers}} {{if eq (len .Customers) 1}}customer{{else}}customers{{end}}</p>
+    <p>{{groupedInt .Pager.Total}} {{if eq .Pager.Total 1}}customer{{else}}customers{{end}}</p>
   </div>
   {{if .Customers}}
+  {{template "pagination" .Pager}}
   <div class="table-frame" tabindex="0" role="region" aria-label="Inactive customers">
     <table>
       <thead>
@@ -35,6 +36,7 @@
       </tbody>
     </table>
   </div>
+  {{template "pagination" .Pager}}
   {{else}}
   <div class="panel empty">
     <h2>No customers match this cutoff</h2>

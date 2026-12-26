@@ -95,7 +95,8 @@ func TestReportPagination(t *testing.T) {
 		WITH RECURSIVE ids(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM ids WHERE i < 353)
 		INSERT INTO orders (order_id, invoice_no, invoice_date, customer_no, bill_to_name, salesperson_no,
 		                    ship_to_address_id, ship_to_name, document_type, invoice_total)
-		SELECT 100+i, printf('PG%03d', i), '2026-12-01', '00042', 'Juniper Paper Co.', '007',
+		SELECT 100+i, printf('PG%03d', i), CASE WHEN i = 353 THEN '2026-12-02' ELSE '2026-12-01' END,
+		       '00042', 'Juniper Paper Co.', '007',
 		       2, 'Juniper Receiving', 'purchase', 3000 FROM ids;
 		INSERT INTO order_sales_sources SELECT order_id, 'NORTH' FROM orders WHERE order_id > 100;
 		INSERT INTO order_lines (order_id, item_code, item_code_desc, quantity_shipped, unit_price, extension_amount)
@@ -155,6 +156,46 @@ func TestReportPagination(t *testing.T) {
 			getPage(t, site, tc.path+"&page=0", http.StatusBadRequest)
 		})
 	}
+
+	t.Run("customer histories page independently", func(t *testing.T) {
+		const target = "/customers/00042?address=2&from=2026-12-01&source=NORTH"
+		for _, tc := range []struct {
+			query, invoiceRange, itemRange, invoiceLink, itemLink string
+		}{
+			{"", "Showing 1–50 of 353", "Showing 1–50 of 706", "PG353", "PG353"},
+			{"&invoice_page=2", "Showing 51–100 of 353", "Showing 1–50 of 706", "PG303", "PG353"},
+			{"&invoice_page=2&item_page=2", "Showing 51–100 of 353", "Showing 51–100 of 706", "PG303", "PG328"},
+		} {
+			body := getPage(t, site, target+tc.query, http.StatusOK)
+			requireText(t, body, `Total sales <strong>$10,590.00</strong>`,
+				`Latest invoice <strong><time datetime="2026-12-02">2026-12-02</time>`)
+			invoices, items, found := strings.Cut(body, `<h2 id="item-history">Item history</h2>`)
+			if !found {
+				t.Fatal("missing item history")
+			}
+			requireText(t, invoices, tc.invoiceRange, `href="/invoices/`+tc.invoiceLink+`?source=NORTH"`)
+			requireText(t, items, tc.itemRange, `href="/invoices/`+tc.itemLink+`?source=NORTH"`)
+			for _, history := range []struct{ name, body string }{{"invoice", invoices}, {"item", items}} {
+				if count := strings.Count(history.body, `href="/invoices/PG`); count != 50 {
+					t.Errorf("%s history (%q) rendered %d rows, want 50", history.name, tc.query, count)
+				}
+			}
+		}
+
+		body := getPage(t, site, target+"&invoice_page=2&item_page=2", http.StatusOK)
+		requireText(t, body,
+			`href="/customers/00042?address=2&amp;from=2026-12-01&amp;invoice_page=3&amp;item_page=2&amp;source=NORTH#invoice-history" rel="next"`,
+			`href="/customers/00042?address=2&amp;from=2026-12-01&amp;invoice_page=2&amp;item_page=3&amp;source=NORTH#item-history" rel="next"`,
+			`name="item_page" min="1" max="15" value="2"`,
+			`<input type="hidden" name="invoice_page" value="2">`)
+		response := httptest.NewRecorder()
+		site.ServeHTTP(response, httptest.NewRequest(http.MethodGet, target+"&invoice_page=9&item_page=2", nil))
+		const wantLocation = "/customers/00042?address=2&from=2026-12-01&item_page=2&source=NORTH"
+		if location := response.Header().Get("Location"); response.Code != http.StatusFound || location != wantLocation {
+			t.Errorf("out-of-range invoice page returned %d with Location %q, want 302 to %q", response.Code, location, wantLocation)
+		}
+		getPage(t, site, target+"&item_page=0", http.StatusBadRequest)
+	})
 }
 
 // TestMoneyGroupsThousands covers positive and negative USD totals and the
@@ -335,6 +376,42 @@ func TestInactiveCustomers(t *testing.T) {
 	body = getPage(t, site, "/inactive-customers?cutoff=2024-10-17", http.StatusOK)
 	requireText(t, body, "No customers match this cutoff")
 	getPage(t, site, "/inactive-customers?cutoff=2026-02-30", http.StatusBadRequest)
+}
+
+// TestInactiveCustomersPagination checks the row limit, full count, and cutoff
+// and source filters across pages of the inactive customers report.
+func TestInactiveCustomersPagination(t *testing.T) {
+	db := testDB(t)
+	if _, err := db.ExecContext(t.Context(), `
+		WITH RECURSIVE ids(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM ids WHERE i < 53)
+		INSERT INTO orders (order_id, invoice_no, invoice_date, customer_no, bill_to_name, salesperson_no,
+		                    ship_to_address_id, ship_to_name, document_type, invoice_total)
+		SELECT 100+i, printf('INV%03d', i), '2023-12-31', printf('IC%03d', i), printf('Customer %03d', i),
+		       '007', 1, 'Test receiving', 'purchase', 1000 FROM ids;
+		INSERT INTO order_sales_sources
+		SELECT order_id, CASE WHEN order_id = 153 THEN 'DIRECT' ELSE 'NORTH' END FROM orders WHERE order_id > 100;
+	`); err != nil {
+		t.Fatalf("seed inactive customers: %v", err)
+	}
+	site := NewHandler(db)
+	const target = "/inactive-customers?cutoff=2024-01-01&source=NORTH"
+	first := getPage(t, site, target, http.StatusOK)
+	requireText(t, first, "52 customers", "Showing 1–50 of 52", `href="/customers/IC001?source=NORTH"`,
+		`href="/customers/IC050?source=NORTH"`,
+		`href="/inactive-customers?cutoff=2024-01-01&amp;page=2&amp;source=NORTH" rel="next"`)
+	excludeText(t, first, "/customers/IC051", "/customers/IC053")
+	if count := strings.Count(first, `href="/customers/IC`); count != 50 {
+		t.Errorf("first page has %d customer rows, want 50", count)
+	}
+	second := getPage(t, site, target+"&page=2", http.StatusOK)
+	requireText(t, second, "52 customers", "Showing 51–52 of 52", `href="/customers/IC051?source=NORTH"`,
+		`href="/customers/IC052?source=NORTH"`,
+		`href="/inactive-customers?cutoff=2024-01-01&amp;source=NORTH" rel="prev"`)
+	if count := strings.Count(second, `href="/customers/IC`); count != 2 {
+		t.Errorf("second page has %d customer rows, want 2", count)
+	}
+	getPage(t, site, target+"&page=3", http.StatusFound)
+	getPage(t, site, target+"&page=0", http.StatusBadRequest)
 }
 
 // TestCustomerHistory covers both history sections, newest-first ordering, and

@@ -115,6 +115,57 @@ func (q *Queries) GetCustomer(ctx context.Context, customerNo string) (GetCustom
 	return i, err
 }
 
+const getCustomerHistorySummary = `-- name: GetCustomerHistorySummary :one
+SELECT COUNT(*) AS invoice_count,
+       CAST(COALESCE(SUM(o.invoice_total), 0) AS INTEGER) AS sales_total,
+       CAST(COALESCE(MAX(o.invoice_date), '') AS TEXT) AS latest_invoice,
+       CAST(COALESCE(SUM((SELECT COUNT(*) FROM order_lines l WHERE l.order_id = o.order_id)), 0) AS INTEGER) AS item_count
+FROM orders o
+WHERE o.customer_no = ?1
+  AND (CAST(?2 AS INTEGER) = 0 OR o.ship_to_address_id = ?2)
+  AND (CAST(?3 AS TEXT) = '' OR o.invoice_date >= ?3)
+  AND (CAST(?4 AS TEXT) = '' OR o.invoice_date <= ?4)
+  AND EXISTS (
+      SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = o.order_id
+      AND (CAST(?5 AS TEXT) = ''
+           OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(?5, ''))))
+  )
+`
+
+type GetCustomerHistorySummaryParams struct {
+	CustomerNo   string
+	AddressID    int64
+	DateFrom     string
+	DateTo       string
+	SalesSources string
+}
+
+type GetCustomerHistorySummaryRow struct {
+	InvoiceCount  int64
+	SalesTotal    int64
+	LatestInvoice string
+	ItemCount     int64
+}
+
+// Count lines through the order index without loading item descriptions.
+func (q *Queries) GetCustomerHistorySummary(ctx context.Context, arg GetCustomerHistorySummaryParams) (GetCustomerHistorySummaryRow, error) {
+	row := q.db.QueryRowContext(ctx, getCustomerHistorySummary,
+		arg.CustomerNo,
+		arg.AddressID,
+		arg.DateFrom,
+		arg.DateTo,
+		arg.SalesSources,
+	)
+	var i GetCustomerHistorySummaryRow
+	err := row.Scan(
+		&i.InvoiceCount,
+		&i.SalesTotal,
+		&i.LatestInvoice,
+		&i.ItemCount,
+	)
+	return i, err
+}
+
 const getSalesperson = `-- name: GetSalesperson :one
 SELECT s.salesperson_no, s.name
 FROM salespeople s
@@ -210,7 +261,8 @@ WHERE o.customer_no = ?1
       AND (CAST(?5 AS TEXT) = ''
            OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(?5, ''))))
   )
-ORDER BY o.invoice_date DESC, o.invoice_no DESC, o.erp_invoice_type
+ORDER BY o.invoice_date DESC, o.invoice_no DESC, o.erp_invoice_type, o.order_id
+LIMIT ?7 OFFSET ?6
 `
 
 type ListCustomerInvoicesParams struct {
@@ -219,6 +271,8 @@ type ListCustomerInvoicesParams struct {
 	DateFrom     string
 	DateTo       string
 	SalesSources string
+	PageOffset   int64
+	PageSize     int64
 }
 
 type ListCustomerInvoicesRow struct {
@@ -243,6 +297,8 @@ func (q *Queries) ListCustomerInvoices(ctx context.Context, arg ListCustomerInvo
 		arg.DateFrom,
 		arg.DateTo,
 		arg.SalesSources,
+		arg.PageOffset,
+		arg.PageSize,
 	)
 	if err != nil {
 		return nil, err
@@ -291,7 +347,8 @@ WHERE o.customer_no = ?1
       AND (CAST(?5 AS TEXT) = ''
            OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(?5, ''))))
   )
-ORDER BY o.invoice_date DESC, o.invoice_no DESC, o.erp_invoice_type, l.line_id
+ORDER BY o.invoice_date DESC, o.invoice_no DESC, o.erp_invoice_type, o.order_id, l.line_id
+LIMIT ?7 OFFSET ?6
 `
 
 type ListCustomerItemsParams struct {
@@ -300,6 +357,8 @@ type ListCustomerItemsParams struct {
 	DateFrom     string
 	DateTo       string
 	SalesSources string
+	PageOffset   int64
+	PageSize     int64
 }
 
 type ListCustomerItemsRow struct {
@@ -318,6 +377,8 @@ func (q *Queries) ListCustomerItems(ctx context.Context, arg ListCustomerItemsPa
 		arg.DateFrom,
 		arg.DateTo,
 		arg.SalesSources,
+		arg.PageOffset,
+		arg.PageSize,
 	)
 	if err != nil {
 		return nil, err
@@ -357,18 +418,22 @@ WITH purchases AS (
     WHERE o.document_type = 'purchase'
       AND EXISTS (
           SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = o.order_id
-          AND (CAST(?2 AS TEXT) = ''
-               OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(?2, ''))))
+          AND (CAST(?4 AS TEXT) = ''
+               OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(?4, ''))))
       )
 )
-SELECT customer_no, bill_to_name, invoice_no AS purchase_invoice_no, erp_invoice_type, invoice_date AS purchase_invoice_date
+SELECT customer_no, bill_to_name, invoice_no AS purchase_invoice_no, erp_invoice_type,
+       invoice_date AS purchase_invoice_date, COUNT(*) OVER () AS match_count
 FROM purchases
 WHERE recency = 1 AND invoice_date <= CAST(?1 AS TEXT)
 ORDER BY invoice_date, bill_to_name, customer_no
+LIMIT ?3 OFFSET ?2
 `
 
 type ListInactiveCustomersParams struct {
 	Cutoff       string
+	PageOffset   int64
+	PageSize     int64
 	SalesSources string
 }
 
@@ -378,11 +443,17 @@ type ListInactiveCustomersRow struct {
 	PurchaseInvoiceNo   string
 	ErpInvoiceType      string
 	PurchaseInvoiceDate string
+	MatchCount          int64
 }
 
 // Rank purchases within the selected sales sources before applying the cutoff.
 func (q *Queries) ListInactiveCustomers(ctx context.Context, arg ListInactiveCustomersParams) ([]ListInactiveCustomersRow, error) {
-	rows, err := q.db.QueryContext(ctx, listInactiveCustomers, arg.Cutoff, arg.SalesSources)
+	rows, err := q.db.QueryContext(ctx, listInactiveCustomers,
+		arg.Cutoff,
+		arg.PageOffset,
+		arg.PageSize,
+		arg.SalesSources,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -396,6 +467,7 @@ func (q *Queries) ListInactiveCustomers(ctx context.Context, arg ListInactiveCus
 			&i.PurchaseInvoiceNo,
 			&i.ErpInvoiceType,
 			&i.PurchaseInvoiceDate,
+			&i.MatchCount,
 		); err != nil {
 			return nil, err
 		}

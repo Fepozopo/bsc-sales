@@ -50,7 +50,7 @@
 
 {{define "pagination"}}
   {{if or .PreviousURL .NextURL}}
-  <nav class="pagination" aria-label="Pagination">
+  <nav class="pagination" aria-label="{{.Label}}">
     <span class="muted">Showing {{groupedInt .First}}–{{groupedInt .Last}} of {{groupedInt .Total}}</span>
     <div class="page-links">
       {{if .PreviousURL}}<a href="{{.PreviousURL}}" rel="prev">Previous</a>{{end}}
@@ -67,7 +67,7 @@
       {{range $name, $values := .JumpFilters}}{{range $values}}
       <input type="hidden" name="{{$name}}" value="{{.}}">
       {{end}}{{end}}
-      <label>Page <input type="number" name="page" min="1" max="{{.LastPage}}" value="{{.Current}}" required></label>
+      <label>Page <input type="number" name="{{.Param}}" min="1" max="{{.LastPage}}" value="{{.Current}}" required></label>
       <button type="submit">Go</button>
     </form>
     {{end}}

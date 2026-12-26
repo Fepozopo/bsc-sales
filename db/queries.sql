@@ -120,10 +120,12 @@ WITH purchases AS (
                OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(sqlc.arg(sales_sources), ''))))
       )
 )
-SELECT customer_no, bill_to_name, invoice_no AS purchase_invoice_no, erp_invoice_type, invoice_date AS purchase_invoice_date
+SELECT customer_no, bill_to_name, invoice_no AS purchase_invoice_no, erp_invoice_type,
+       invoice_date AS purchase_invoice_date, COUNT(*) OVER () AS match_count
 FROM purchases
 WHERE recency = 1 AND invoice_date <= CAST(sqlc.arg(cutoff) AS TEXT)
-ORDER BY invoice_date, bill_to_name, customer_no;
+ORDER BY invoice_date, bill_to_name, customer_no
+LIMIT sqlc.arg(page_size) OFFSET sqlc.arg(page_offset);
 
 -- name: ListCustomerAddresses :many
 -- Keep reportable addresses available as independent filters, even if a source
@@ -141,6 +143,23 @@ JOIN orders o ON o.order_id = (
 )
 ORDER BY a.city, a.state, a.address1, a.address2, a.address3, a.zip, a.country;
 
+-- name: GetCustomerHistorySummary :one
+-- Count lines through the order index without loading item descriptions.
+SELECT COUNT(*) AS invoice_count,
+       CAST(COALESCE(SUM(o.invoice_total), 0) AS INTEGER) AS sales_total,
+       CAST(COALESCE(MAX(o.invoice_date), '') AS TEXT) AS latest_invoice,
+       CAST(COALESCE(SUM((SELECT COUNT(*) FROM order_lines l WHERE l.order_id = o.order_id)), 0) AS INTEGER) AS item_count
+FROM orders o
+WHERE o.customer_no = sqlc.arg(customer_no)
+  AND (CAST(sqlc.arg(address_id) AS INTEGER) = 0 OR o.ship_to_address_id = sqlc.arg(address_id))
+  AND (CAST(sqlc.arg(date_from) AS TEXT) = '' OR o.invoice_date >= sqlc.arg(date_from))
+  AND (CAST(sqlc.arg(date_to) AS TEXT) = '' OR o.invoice_date <= sqlc.arg(date_to))
+  AND EXISTS (
+      SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = o.order_id
+      AND (CAST(sqlc.arg(sales_sources) AS TEXT) = ''
+           OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(sqlc.arg(sales_sources), ''))))
+  );
+
 -- name: ListCustomerInvoices :many
 SELECT o.invoice_no, o.erp_invoice_type, o.invoice_date, o.ship_to_name,
        a.address1, a.address2, a.address3, a.city, a.state, a.zip, a.country, o.invoice_total
@@ -155,7 +174,8 @@ WHERE o.customer_no = sqlc.arg(customer_no)
       AND (CAST(sqlc.arg(sales_sources) AS TEXT) = ''
            OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(sqlc.arg(sales_sources), ''))))
   )
-ORDER BY o.invoice_date DESC, o.invoice_no DESC, o.erp_invoice_type;
+ORDER BY o.invoice_date DESC, o.invoice_no DESC, o.erp_invoice_type, o.order_id
+LIMIT sqlc.arg(page_size) OFFSET sqlc.arg(page_offset);
 
 -- name: ListCustomerItems :many
 SELECT o.invoice_no, o.erp_invoice_type, o.invoice_date, l.item_code, l.item_code_desc, l.quantity_shipped
@@ -170,4 +190,5 @@ WHERE o.customer_no = sqlc.arg(customer_no)
       AND (CAST(sqlc.arg(sales_sources) AS TEXT) = ''
            OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(sqlc.arg(sales_sources), ''))))
   )
-ORDER BY o.invoice_date DESC, o.invoice_no DESC, o.erp_invoice_type, l.line_id;
+ORDER BY o.invoice_date DESC, o.invoice_no DESC, o.erp_invoice_type, o.order_id, l.line_id
+LIMIT sqlc.arg(page_size) OFFSET sqlc.arg(page_offset);
