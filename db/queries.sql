@@ -127,21 +127,34 @@ WHERE recency = 1 AND invoice_date <= CAST(sqlc.arg(cutoff) AS TEXT)
 ORDER BY invoice_date, bill_to_name, customer_no
 LIMIT sqlc.arg(page_size) OFFSET sqlc.arg(page_offset);
 
--- name: ListCustomerAddresses :many
+-- name: FindCustomerAddresses :many
 -- Keep reportable addresses available as independent filters, even if a source
 -- selection currently has no invoices at that address.
-SELECT a.address_id, a.address1, a.address2, a.address3, a.city, a.state, a.zip, a.country,
-       o.ship_to_name
-FROM ship_to_addresses a
-JOIN orders o ON o.order_id = (
-    SELECT history.order_id
-    FROM orders history
-    WHERE history.customer_no = ? AND history.ship_to_address_id = a.address_id
-      AND EXISTS (SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = history.order_id)
-    ORDER BY history.invoice_date DESC, history.invoice_no DESC
-    LIMIT 1
+-- Display the latest name per address, while also matching older ship-to names.
+WITH latest_at_address AS (
+    SELECT o.ship_to_address_id, o.ship_to_name,
+           MAX(INSTR(LOWER(o.ship_to_name), LOWER(sqlc.arg(address_search)))) OVER (
+               PARTITION BY o.ship_to_address_id
+           ) AS name_match,
+           ROW_NUMBER() OVER (
+               PARTITION BY o.ship_to_address_id
+               ORDER BY o.invoice_date DESC, o.invoice_no DESC, o.order_id
+           ) AS recency
+    FROM orders o
+    WHERE o.customer_no = sqlc.arg(customer_no)
+      AND (CAST(sqlc.arg(address_id) AS INTEGER) = 0 OR o.ship_to_address_id = sqlc.arg(address_id))
+      AND EXISTS (SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = o.order_id)
 )
-ORDER BY a.city, a.state, a.address1, a.address2, a.address3, a.zip, a.country;
+SELECT a.address_id, a.address1, a.address2, a.address3, a.city, a.state, a.zip, a.country,
+       latest.ship_to_name
+FROM latest_at_address latest
+JOIN ship_to_addresses a ON a.address_id = latest.ship_to_address_id
+WHERE latest.recency = 1
+  AND (latest.name_match > 0
+       OR INSTR(LOWER(a.address1 || ' ' || a.address2 || ' ' || a.address3), LOWER(sqlc.arg(address_search))) > 0
+       OR INSTR(LOWER(a.city || ' ' || a.state || ' ' || a.zip || ' ' || a.country), LOWER(sqlc.arg(address_search))) > 0)
+ORDER BY a.city, a.state, a.address1, a.address2, a.address3, a.zip, a.country, a.address_id
+LIMIT sqlc.arg(result_limit);
 
 -- name: GetCustomerHistorySummary :one
 -- Count lines through the order index without loading item descriptions.

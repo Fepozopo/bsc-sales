@@ -9,6 +9,93 @@ import (
 	"context"
 )
 
+const findCustomerAddresses = `-- name: FindCustomerAddresses :many
+WITH latest_at_address AS (
+    SELECT o.ship_to_address_id, o.ship_to_name,
+           MAX(INSTR(LOWER(o.ship_to_name), LOWER(?1))) OVER (
+               PARTITION BY o.ship_to_address_id
+           ) AS name_match,
+           ROW_NUMBER() OVER (
+               PARTITION BY o.ship_to_address_id
+               ORDER BY o.invoice_date DESC, o.invoice_no DESC, o.order_id
+           ) AS recency
+    FROM orders o
+    WHERE o.customer_no = ?3
+      AND (CAST(?4 AS INTEGER) = 0 OR o.ship_to_address_id = ?4)
+      AND EXISTS (SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = o.order_id)
+)
+SELECT a.address_id, a.address1, a.address2, a.address3, a.city, a.state, a.zip, a.country,
+       latest.ship_to_name
+FROM latest_at_address latest
+JOIN ship_to_addresses a ON a.address_id = latest.ship_to_address_id
+WHERE latest.recency = 1
+  AND (latest.name_match > 0
+       OR INSTR(LOWER(a.address1 || ' ' || a.address2 || ' ' || a.address3), LOWER(?1)) > 0
+       OR INSTR(LOWER(a.city || ' ' || a.state || ' ' || a.zip || ' ' || a.country), LOWER(?1)) > 0)
+ORDER BY a.city, a.state, a.address1, a.address2, a.address3, a.zip, a.country, a.address_id
+LIMIT ?2
+`
+
+type FindCustomerAddressesParams struct {
+	AddressSearch string
+	ResultLimit   int64
+	CustomerNo    string
+	AddressID     int64
+}
+
+type FindCustomerAddressesRow struct {
+	AddressID  int64
+	Address1   string
+	Address2   string
+	Address3   string
+	City       string
+	State      string
+	Zip        string
+	Country    string
+	ShipToName string
+}
+
+// Keep reportable addresses available as independent filters, even if a source
+// selection currently has no invoices at that address.
+// Display the latest name per address, while also matching older ship-to names.
+func (q *Queries) FindCustomerAddresses(ctx context.Context, arg FindCustomerAddressesParams) ([]FindCustomerAddressesRow, error) {
+	rows, err := q.db.QueryContext(ctx, findCustomerAddresses,
+		arg.AddressSearch,
+		arg.ResultLimit,
+		arg.CustomerNo,
+		arg.AddressID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []FindCustomerAddressesRow
+	for rows.Next() {
+		var i FindCustomerAddressesRow
+		if err := rows.Scan(
+			&i.AddressID,
+			&i.Address1,
+			&i.Address2,
+			&i.Address3,
+			&i.City,
+			&i.State,
+			&i.Zip,
+			&i.Country,
+			&i.ShipToName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const findInvoiceDocuments = `-- name: FindInvoiceDocuments :many
 SELECT o.order_id, o.invoice_no, o.erp_invoice_type, o.invoice_date, o.customer_no, o.bill_to_name,
        s.salesperson_no, s.name AS salesperson_name, o.ship_to_name,
@@ -183,68 +270,6 @@ func (q *Queries) GetSalesperson(ctx context.Context, salespersonNo string) (Sal
 	var i Salesperson
 	err := row.Scan(&i.SalespersonNo, &i.Name)
 	return i, err
-}
-
-const listCustomerAddresses = `-- name: ListCustomerAddresses :many
-SELECT a.address_id, a.address1, a.address2, a.address3, a.city, a.state, a.zip, a.country,
-       o.ship_to_name
-FROM ship_to_addresses a
-JOIN orders o ON o.order_id = (
-    SELECT history.order_id
-    FROM orders history
-    WHERE history.customer_no = ? AND history.ship_to_address_id = a.address_id
-      AND EXISTS (SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = history.order_id)
-    ORDER BY history.invoice_date DESC, history.invoice_no DESC
-    LIMIT 1
-)
-ORDER BY a.city, a.state, a.address1, a.address2, a.address3, a.zip, a.country
-`
-
-type ListCustomerAddressesRow struct {
-	AddressID  int64
-	Address1   string
-	Address2   string
-	Address3   string
-	City       string
-	State      string
-	Zip        string
-	Country    string
-	ShipToName string
-}
-
-// Keep reportable addresses available as independent filters, even if a source
-// selection currently has no invoices at that address.
-func (q *Queries) ListCustomerAddresses(ctx context.Context, customerNo string) ([]ListCustomerAddressesRow, error) {
-	rows, err := q.db.QueryContext(ctx, listCustomerAddresses, customerNo)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListCustomerAddressesRow
-	for rows.Next() {
-		var i ListCustomerAddressesRow
-		if err := rows.Scan(
-			&i.AddressID,
-			&i.Address1,
-			&i.Address2,
-			&i.Address3,
-			&i.City,
-			&i.State,
-			&i.Zip,
-			&i.Country,
-			&i.ShipToName,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 const listCustomerInvoices = `-- name: ListCustomerInvoices :many

@@ -421,8 +421,8 @@ func TestCustomerHistory(t *testing.T) {
 	body := getPage(t, site, "/customers/00042", http.StatusOK)
 	requireText(t, body, "Juniper Paper Co.", "All ship-to addresses", "Total sales <strong>$193.00</strong>",
 		`<time datetime="2026-05-14">2026-05-14</time></strong>`,
-		`<option value="1">Juniper Studio — 100 Sample Avenue, Suite 100`,
-		`<option value="2">Juniper Receiving — 100 Sample Avenue, Suite 200`)
+		`name="address_q"`)
+	excludeText(t, body, "<select", `aria-label="Matching ship-to addresses"`)
 	invoices, items, ok := strings.Cut(body, `<h2 id="item-history">Item history</h2>`)
 	if !ok {
 		t.Fatal("missing item history")
@@ -439,7 +439,7 @@ func TestCustomerHistory(t *testing.T) {
 	requireText(t, items, "Indigo ink refill", `class="number">1.5</td>`, "Kraft gift tag")
 
 	body = getPage(t, site, "/customers/00042?address=1", http.StatusOK)
-	requireText(t, body, `<option value="1" selected>`, `<time datetime="2026-05-09">2026-05-09</time></strong>`,
+	requireText(t, body, `name="address" value="1"`, `<time datetime="2026-05-09">2026-05-09</time></strong>`,
 		"Total sales <strong>$118.00</strong>")
 	excludeText(t, body, `href="/invoices/000103"`, "2026-05-14", "Kraft gift tag")
 	invoices, items, _ = strings.Cut(body, `<h2 id="item-history">Item history</h2>`)
@@ -449,7 +449,7 @@ func TestCustomerHistory(t *testing.T) {
 		`href="/invoices/000101"`, `href="/invoices/000102"`)
 
 	body = getPage(t, site, "/customers/00042?from=2026-05-09&to=2026-05-14&address=1", http.StatusOK)
-	requireText(t, body, "Total sales <strong>$18.00</strong>", `<option value="1" selected>`,
+	requireText(t, body, "Total sales <strong>$18.00</strong>", `name="address" value="1"`,
 		`name="from" value="2026-05-09"`, `name="to" value="2026-05-14"`,
 		`<time datetime="2026-05-09">2026-05-09</time></strong>`)
 	excludeText(t, body, `href="/invoices/000101"`, `href="/invoices/000103"`, "Pocket notepad", "Kraft gift tag")
@@ -468,6 +468,43 @@ func TestCustomerHistory(t *testing.T) {
 	getPage(t, site, "/customers/00042?to=2026-02-30", http.StatusBadRequest)
 	getPage(t, site, "/customers/00042?address=3", http.StatusNotFound)
 	getPage(t, site, "/customers/42", http.StatusNotFound)
+}
+
+// TestCustomerAddressSearch verifies historical names, filter links, and bounded address results.
+func TestCustomerAddressSearch(t *testing.T) {
+	db := testDB(t)
+	if _, err := db.ExecContext(t.Context(), `
+		WITH RECURSIVE ids(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM ids WHERE i < 22)
+		INSERT INTO ship_to_addresses (address_id, address1, address2, address3, city, state, zip, country)
+		SELECT 100+i, printf('%03d Common Street', i), '', '', 'Test City', 'OR', '97201', 'US' FROM ids;
+		INSERT INTO orders (order_id, invoice_no, invoice_date, customer_no, bill_to_name, salesperson_no,
+		                    ship_to_address_id, ship_to_name, document_type)
+		SELECT address_id, printf('ADDR%d', address_id), '2025-01-01', '00042', 'Juniper Paper Co.', '007',
+		       address_id, 'Juniper', 'purchase' FROM ship_to_addresses WHERE address_id > 100;
+		INSERT INTO order_sales_sources SELECT order_id, 'NORTH' FROM orders WHERE order_id > 100;
+	`); err != nil {
+		t.Fatalf("seed addresses for search result limit: %v", err)
+	}
+	site := NewHandler(db)
+	const filters = "from=2026-05-01&source=NORTH&to=2026-05-10"
+	body := getPage(t, site, "/customers/00042?"+filters+"&address_q=jUnIpEr+receiving", http.StatusOK)
+	requireText(t, body, `href="/customers/00042?address=1&amp;from=2026-05-01&amp;source=NORTH&amp;to=2026-05-10">Juniper Studio — 100 Sample Avenue, Suite 100`,
+		`href="/customers/00042?address=2&amp;from=2026-05-01&amp;source=NORTH&amp;to=2026-05-10">Juniper Receiving — 100 Sample Avenue, Suite 200`,
+		"All ship-to addresses", "Total sales <strong>$118.00</strong>")
+
+	body = getPage(t, site, "/customers/00042?"+filters+"&address=1&address_q=97201-1200", http.StatusOK)
+	requireText(t, body, `href="/customers/00042?from=2026-05-01&amp;source=NORTH&amp;to=2026-05-10">Show all ship-to addresses`,
+		`href="/customers/00042?address=2&amp;from=2026-05-01&amp;source=NORTH&amp;to=2026-05-10">Juniper Receiving`)
+	excludeText(t, body, `href="/customers/00042?address=1&amp;from=`)
+
+	body = getPage(t, site, "/customers/00042?address_q=impossible", http.StatusOK)
+	requireText(t, body, "No ship-to addresses match your search.")
+	body = getPage(t, site, "/customers/00042?address_q=common+street", http.StatusOK)
+	matches, _, _ := strings.Cut(body, `<form class="panel filters"`)
+	if count := strings.Count(matches, `href="/customers/00042?address=`); count != 20 {
+		t.Errorf("address search rendered %d matches, want 20", count)
+	}
+	requireText(t, matches, "Showing the first 20 matches")
 }
 
 // testSite returns a handler backed by a seeded SQLite database and registers
