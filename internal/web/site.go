@@ -3,6 +3,7 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"embed"
 	"encoding/json"
@@ -16,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Fepozopo/bsc-sales/internal/access"
 	"github.com/Fepozopo/bsc-sales/internal/salesdb"
 )
 
@@ -46,8 +48,7 @@ type headerData struct {
 
 // pageHeader builds the shared navigation for the requested section and account.
 func pageHeader(r *http.Request, title, section string, sources sourceSelection) headerData {
-	email, _ := r.Context().Value(signedInEmailKey{}).(string)
-	return headerData{Title: title, Sources: sources, Section: section, SignedInEmail: email}
+	return headerData{Title: title, Sources: sources, Section: section, SignedInEmail: reportAccount(r).Email}
 }
 
 // invoiceListPage holds invoice results for the explorer or a single salesperson.
@@ -101,7 +102,7 @@ type inactiveCustomersPage struct {
 	Pager     reportPage
 }
 
-// NewHandler returns the home and reporting routes, using db for report queries.
+// NewHandler serves reports from db using the grant attached by sign-in middleware.
 func NewHandler(db *sql.DB) http.Handler {
 	s := site{db: db, queries: salesdb.New(db)}
 	mux := http.NewServeMux()
@@ -117,6 +118,16 @@ func NewHandler(db *sql.DB) http.Handler {
 		http.ServeFileFS(w, r, assets, "style.css")
 	})
 	return mux
+}
+
+// NewPreviewHandler serves all reportable sources from db without sign-in.
+// Use it only for the server's explicit loopback preview.
+func NewPreviewHandler(db *sql.DB) http.Handler {
+	reports := NewHandler(db)
+	preview := access.Account{Scope: access.SalesScope{All: true}}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reports.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), reportAccountKey{}, preview)))
+	})
 }
 
 // home renders the landing page and redirects bookmarked invoice queries to the explorer.
@@ -163,9 +174,11 @@ func parseDateRange(values url.Values) (dateRange, error) {
 }
 
 // salesperson shows the exact salesperson's invoice history with optional date
-// and sales-source filters.
+// and sales-source filters. The account must have a visible invoice for that salesperson.
 func (s site) salesperson(w http.ResponseWriter, r *http.Request) {
-	rep, err := s.queries.GetSalesperson(r.Context(), r.PathValue("salesperson"))
+	rep, err := s.queries.GetSalesperson(r.Context(), salesdb.GetSalespersonParams{
+		SalespersonNo: r.PathValue("salesperson"), SalesSources: salesSourcesParam(r, nil),
+	})
 	if errors.Is(err, sql.ErrNoRows) {
 		http.NotFound(w, r)
 		return
@@ -200,7 +213,7 @@ func (s site) showInvoices(w http.ResponseWriter, r *http.Request, title string,
 	}
 	page.Header = pageHeader(r, title, "invoices", sources.Selected)
 	page.Sources = sources
-	page.Filters.SalesSources = sources.Selected.sqlValue()
+	page.Filters.SalesSources = salesSourcesParam(r, sources.Selected)
 	page.Filters.PageSize = reportPageSize
 	page.Filters.PageOffset = offset
 	invoices, err := s.queries.ListInvoices(r.Context(), page.Filters)
@@ -244,7 +257,7 @@ func (s site) inactiveCustomers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	customers, err := s.queries.ListInactiveCustomers(r.Context(), salesdb.ListInactiveCustomersParams{
-		Cutoff: cutoff, SalesSources: sources.Selected.sqlValue(),
+		Cutoff: cutoff, SalesSources: salesSourcesParam(r, sources.Selected),
 		PageSize: reportPageSize, PageOffset: offset,
 	})
 	if err != nil {
@@ -264,15 +277,24 @@ func (s site) inactiveCustomers(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// invoice loads the requested document and all of its lines within the selected
-// sources. If an old number-only URL matches multiple types, it opens the search
+// invoice loads the requested document and all of its lines within the permitted
+// selection. If an old number-only URL matches multiple visible types, it opens the search
 // results so the user can choose the intended document.
 func (s site) invoice(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	selected := sourceSelection(r.URL.Query()["source"])
+	allowedSources := salesSourcesParam(r, selected)
 	number := r.PathValue("invoice")
-	documents, err := s.queries.FindInvoiceDocuments(ctx, salesdb.FindInvoiceDocumentsParams{
-		InvoiceNo: number, ErpInvoiceType: r.PathValue("type"), SalesSources: selected.sqlValue(),
+	// Read the header and lines against the same reporting scopes during an import.
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	defer tx.Rollback()
+	queries := s.queries.WithTx(tx)
+	documents, err := queries.FindInvoiceDocuments(ctx, salesdb.FindInvoiceDocumentsParams{
+		InvoiceNo: number, ErpInvoiceType: r.PathValue("type"), SalesSources: allowedSources,
 	})
 	if err != nil {
 		serverError(w, err)
@@ -288,8 +310,14 @@ func (s site) invoice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	invoice := documents[0]
-	lines, err := s.queries.ListInvoiceLines(ctx, invoice.OrderID)
+	lines, err := queries.ListInvoiceLines(ctx, salesdb.ListInvoiceLinesParams{
+		OrderID: invoice.OrderID, SalesSources: allowedSources,
+	})
 	if err != nil {
+		serverError(w, err)
+		return
+	}
+	if err := tx.Commit(); err != nil {
 		serverError(w, err)
 		return
 	}
@@ -301,7 +329,7 @@ func (s site) invoice(w http.ResponseWriter, r *http.Request) {
 }
 
 // customer renders independently paged invoice and item histories and their
-// full summary under the selected sales sources, address, and dates.
+// full summary under the permitted source selection, address, and dates.
 func (s site) customer(w http.ResponseWriter, r *http.Request) {
 	invoiceOffset, ok := invoiceNavigation.offset(w, r)
 	if !ok {
@@ -313,15 +341,7 @@ func (s site) customer(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	customerNo := r.PathValue("customer")
-	customer, err := s.queries.GetCustomer(ctx, customerNo)
-	if errors.Is(err, sql.ErrNoRows) {
-		http.NotFound(w, r)
-		return
-	}
-	if err != nil {
-		serverError(w, err)
-		return
-	}
+	accountSources := salesSourcesParam(r, nil)
 	values := r.URL.Query()
 	dates, err := parseDateRange(values)
 	if err != nil {
@@ -342,9 +362,9 @@ func (s site) customer(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	selected := sources.Selected.sqlValue()
+	allowedSources := salesSourcesParam(r, sources.Selected)
 
-	// Match addresses and read both histories from the same snapshot during an import.
+	// Read identity, match addresses, and load both histories from one import snapshot.
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		serverError(w, err)
@@ -356,11 +376,22 @@ func (s site) customer(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 	queries := s.queries.WithTx(tx)
+	customer, err := queries.GetCustomer(ctx, salesdb.GetCustomerParams{
+		CustomerNo: customerNo, SalesSources: accountSources,
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		serverError(w, err)
+		return
+	}
 	var active salesdb.GetCustomerAddressRow
 	var matchingIDs []int64
 	if addressID != 0 {
 		active, err = queries.GetCustomerAddress(ctx, salesdb.GetCustomerAddressParams{
-			CustomerNo: customerNo, AddressID: addressID,
+			CustomerNo: customerNo, AddressID: addressID, SalesSources: accountSources,
 		})
 		if errors.Is(err, sql.ErrNoRows) {
 			http.NotFound(w, r)
@@ -373,7 +404,7 @@ func (s site) customer(w http.ResponseWriter, r *http.Request) {
 		matchingIDs = []int64{addressID}
 	} else if addressSearch != "" {
 		matchingIDs, err = queries.SearchCustomerAddressIDs(ctx, salesdb.SearchCustomerAddressIDsParams{
-			CustomerNo: customerNo, AddressSearch: addressSearch,
+			CustomerNo: customerNo, AddressSearch: addressSearch, SalesSources: allowedSources,
 		})
 		if err != nil {
 			serverError(w, err)
@@ -391,7 +422,7 @@ func (s site) customer(w http.ResponseWriter, r *http.Request) {
 	}
 	summary, err := queries.GetCustomerHistorySummary(ctx, salesdb.GetCustomerHistorySummaryParams{
 		CustomerNo: customerNo, AddressIds: addressIDs, DateFrom: dates.DateFrom, DateTo: dates.DateTo,
-		SalesSources: selected,
+		SalesSources: allowedSources,
 	})
 	if err != nil {
 		serverError(w, err)
@@ -412,7 +443,7 @@ func (s site) customer(w http.ResponseWriter, r *http.Request) {
 	}
 	invoices, err := queries.ListCustomerInvoices(ctx, salesdb.ListCustomerInvoicesParams{
 		CustomerNo: customerNo, AddressIds: addressIDs, DateFrom: dates.DateFrom, DateTo: dates.DateTo,
-		SalesSources: selected, PageSize: reportPageSize, PageOffset: invoiceOffset,
+		SalesSources: allowedSources, PageSize: reportPageSize, PageOffset: invoiceOffset,
 	})
 	if err != nil {
 		serverError(w, err)
@@ -420,7 +451,7 @@ func (s site) customer(w http.ResponseWriter, r *http.Request) {
 	}
 	items, err := queries.ListCustomerItems(ctx, salesdb.ListCustomerItemsParams{
 		CustomerNo: customerNo, AddressIds: addressIDs, DateFrom: dates.DateFrom, DateTo: dates.DateTo,
-		SalesSources: selected, PageSize: reportPageSize, PageOffset: itemOffset,
+		SalesSources: allowedSources, PageSize: reportPageSize, PageOffset: itemOffset,
 	})
 	if err != nil {
 		serverError(w, err)

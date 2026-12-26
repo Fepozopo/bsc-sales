@@ -5,20 +5,45 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+
+	"github.com/Fepozopo/bsc-sales/internal/access"
 )
 
+// reportAccountKey is the context key for the account resolved by sign-in.
+type reportAccountKey struct{}
+
+// reportAccount returns the account attached by trusted middleware. Without one,
+// the zero value grants no sources.
+func reportAccount(r *http.Request) access.Account {
+	account, _ := r.Context().Value(reportAccountKey{}).(access.Account)
+	return account
+}
+
 // sourceSelection holds the explicitly selected source codes. No selection
-// means all reportable sources; a selected empty string means (Blank).
+// means all sources granted to the account; a selected empty string means (Blank).
 type sourceSelection []string
 
-// sqlValue encodes the selection for SQLite's json_each; an empty parameter
-// lets a query include every reportable source.
-func (selection sourceSelection) sqlValue() string {
-	if len(selection) == 0 {
-		return ""
+// salesSourcesParam encodes the intersection of the account grant and the report
+// filter for SQLite. Each document must match a single source in the intersection,
+// including documents shared by two sources.
+func salesSourcesParam(r *http.Request, selected sourceSelection) string {
+	scope := reportAccount(r).Scope
+	codes := selected
+	switch {
+	case scope.All && len(selected) == 0:
+		return "null" // The SQL queries reserve JSON null for an explicit all-sources grant.
+	case !scope.All && len(selected) == 0:
+		codes = scope.Sources
+	case !scope.All:
+		codes = slices.DeleteFunc(slices.Clone(scope.Sources), func(code string) bool {
+			return !selected.Contains(code)
+		})
 	}
-	codes, _ := json.Marshal([]string(selection)) // A slice of strings always encodes.
-	return string(codes)
+	if len(codes) == 0 {
+		return "[]"
+	}
+	encoded, _ := json.Marshal(codes) // A slice of strings always encodes.
+	return string(encoded)
 }
 
 // Contains reports whether the checkbox for code is explicitly selected.
@@ -50,10 +75,10 @@ type sourceFilter struct {
 	Selected sourceSelection
 }
 
-// reportSources loads the source choices and selection for a report form,
+// reportSources loads the account's available source choices and the report selection,
 // returning false after writing an error response if the query fails.
 func (s site) reportSources(w http.ResponseWriter, r *http.Request) (sourceFilter, bool) {
-	options, err := s.queries.ListSalesSources(r.Context())
+	options, err := s.queries.ListSalesSources(r.Context(), salesSourcesParam(r, nil))
 	if err != nil {
 		serverError(w, err)
 		return sourceFilter{}, false

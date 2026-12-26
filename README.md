@@ -34,7 +34,7 @@ Stop the old server with Ctrl+C. From the repository root, run the following. It
 
 Open [http://localhost:8080](http://localhost:8080), using `localhost` rather than `127.0.0.1` so the callback matches. Approvals persist in `.local/access.sqlite`; you don’t need to reapprove accounts after restarting.
 
-### Approve or revoke a Google account
+### Manage Google accounts and sales-source grants
 
 From the repository root, approve the exact Google sign-in email:
 
@@ -55,13 +55,21 @@ For Gmail and Google Workspace identities, the app binds the approved address to
 go run ./cmd/manage-access -access-db .local/access.sqlite revoke teammate@example.com
 ```
 
-Google sign-in currently gates the entire local app. Approved users can see all reportable sales sources until per-account source permissions are implemented. Use synthetic data when testing access with other people.
+New and existing approvals without a grant can sign in but see no sales data. List approved accounts and their grants, then assign the exact, case-sensitive ERP source codes each account can see:
+
+```sh
+go run ./cmd/manage-access -access-db .local/access.sqlite list
+go run ./cmd/manage-access -access-db .local/access.sqlite \
+  -source OAT -source BSC set-sources teammate@example.com
+```
+
+`set-sources` replaces the entire grant. Use `-source=` to include **(Blank)**, `-all-sources` to grant all reportable sources, or no source flags to clear the grant. Existing sessions use the updated grant on their next request. Use synthetic data when testing access with other people.
 
 ## Reporting filters
 
 - **Invoices** supports an exact customer or invoice number, a partial customer name, a partial salesperson name or number, and a complete case-insensitive SKU. Invoice lists show 50 at a time, newest first; the count and sales total include every match. The item filter sums matching lines; opening the document shows its full total and all lines. When an exported invoice number is reused, the report links include the ERP document type.
 - **Customer history** can be narrowed by ship-to address and inclusive dates. **Inactive customers** uses the latest purchase within the selected sales sources; credits, debit memos, and adjustments do not reset inactivity.
-- **Sales source** supports multiple selections, including **(Blank)**. Leaving all options unchecked shows all reportable sources. The selection carries across reports and map drill-downs. Linked documents appear once each even if both sources are selected. This is a reporting filter; account permissions are not yet implemented.
+- **Sales source** supports multiple selections from the account's available sources. Leaving all options unchecked shows all reportable documents the account can see. The selection carries across reports and map drill-downs and can only narrow access. Linked documents appear once each even if both sources are selected.
 - **Sales map** starts with a state overview shaded by mapped invoice count. A state shows 50 ZIPs at a time, ranked by invoice count, and a ZIP shows 50 invoices at a time. Paging the ZIP list or invoice list does not change the geographic totals. National totals still include invoices that cannot be mapped.
 
 ## Map data

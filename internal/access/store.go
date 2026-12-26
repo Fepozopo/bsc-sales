@@ -24,6 +24,14 @@ CREATE TABLE IF NOT EXISTS approved_google_accounts (
     email TEXT PRIMARY KEY NOT NULL,
     subject TEXT UNIQUE
 ) STRICT;
+-- NULL grants all reportable sources; an empty string grants only (Blank).
+CREATE TABLE IF NOT EXISTS account_sales_sources (
+    email TEXT NOT NULL REFERENCES approved_google_accounts(email) ON DELETE CASCADE,
+    sales_source TEXT,
+    UNIQUE (email, sales_source)
+) STRICT;
+CREATE UNIQUE INDEX IF NOT EXISTS account_all_sales_sources
+    ON account_sales_sources (email) WHERE sales_source IS NULL;
 CREATE TABLE IF NOT EXISTS google_sign_in_attempts (
     browser_token TEXT PRIMARY KEY NOT NULL,
     state TEXT NOT NULL,
@@ -72,7 +80,7 @@ func Open(ctx context.Context, filename string) (*Store, error) {
 	var unrelated bool
 	err = db.QueryRowContext(ctx, `
 SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table'
-  AND name NOT IN ('approved_google_accounts', 'google_sign_in_attempts', 'sessions'))`).Scan(&unrelated)
+  AND name NOT IN ('approved_google_accounts', 'account_sales_sources', 'google_sign_in_attempts', 'sessions'))`).Scan(&unrelated)
 	if err != nil {
 		return nil, errors.Join(err, db.Close())
 	}
@@ -171,15 +179,6 @@ RETURNING email`, subject, strings.ToLower(email), subject, authoritativeEmail, 
 		return "", err
 	}
 	return token, tx.Commit()
-}
-
-// SessionEmail returns the account behind a current session or sql.ErrNoRows.
-func (s *Store) SessionEmail(ctx context.Context, token string) (string, error) {
-	digest := sha256.Sum256([]byte(token))
-	var email string
-	err := s.db.QueryRowContext(ctx, `SELECT email FROM sessions WHERE digest = ? AND expires > ?`,
-		digest[:], time.Now().Unix()).Scan(&email)
-	return email, err
 }
 
 // EndSession invalidates the session identified by token.

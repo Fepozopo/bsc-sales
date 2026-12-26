@@ -20,7 +20,7 @@ WHERE o.invoice_no = ?1
   AND (CAST(?2 AS TEXT) = '' OR o.erp_invoice_type = ?2)
   AND EXISTS (
       SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = o.order_id
-      AND (CAST(?3 AS TEXT) = ''
+      AND (CAST(?3 AS TEXT) = 'null'
            OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(?3, ''))))
   )
 LIMIT 2
@@ -97,19 +97,28 @@ func (q *Queries) FindInvoiceDocuments(ctx context.Context, arg FindInvoiceDocum
 const getCustomer = `-- name: GetCustomer :one
 SELECT o.customer_no, o.bill_to_name
 FROM orders o
-WHERE o.customer_no = ?
-  AND EXISTS (SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = o.order_id)
+WHERE o.customer_no = ?1
+  AND EXISTS (
+      SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = o.order_id
+      AND (CAST(?2 AS TEXT) = 'null'
+           OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(?2, ''))))
+  )
 ORDER BY o.invoice_date DESC, o.invoice_no DESC
 LIMIT 1
 `
+
+type GetCustomerParams struct {
+	CustomerNo   string
+	SalesSources string
+}
 
 type GetCustomerRow struct {
 	CustomerNo string
 	BillToName string
 }
 
-func (q *Queries) GetCustomer(ctx context.Context, customerNo string) (GetCustomerRow, error) {
-	row := q.db.QueryRowContext(ctx, getCustomer, customerNo)
+func (q *Queries) GetCustomer(ctx context.Context, arg GetCustomerParams) (GetCustomerRow, error) {
+	row := q.db.QueryRowContext(ctx, getCustomer, arg.CustomerNo, arg.SalesSources)
 	var i GetCustomerRow
 	err := row.Scan(&i.CustomerNo, &i.BillToName)
 	return i, err
@@ -120,14 +129,19 @@ SELECT a.address_id, a.address1, a.address2, a.address3, a.city, a.state, a.zip,
        o.ship_to_name
 FROM orders o JOIN ship_to_addresses a ON a.address_id = o.ship_to_address_id
 WHERE o.customer_no = ?1 AND o.ship_to_address_id = ?2
-  AND EXISTS (SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = o.order_id)
+  AND EXISTS (
+      SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = o.order_id
+      AND (CAST(?3 AS TEXT) = 'null'
+           OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(?3, ''))))
+  )
 ORDER BY o.invoice_date DESC, o.invoice_no DESC, o.order_id
 LIMIT 1
 `
 
 type GetCustomerAddressParams struct {
-	CustomerNo string
-	AddressID  int64
+	CustomerNo   string
+	AddressID    int64
+	SalesSources string
 }
 
 type GetCustomerAddressRow struct {
@@ -144,7 +158,7 @@ type GetCustomerAddressRow struct {
 
 // Resolve the exact address for existing customer history links.
 func (q *Queries) GetCustomerAddress(ctx context.Context, arg GetCustomerAddressParams) (GetCustomerAddressRow, error) {
-	row := q.db.QueryRowContext(ctx, getCustomerAddress, arg.CustomerNo, arg.AddressID)
+	row := q.db.QueryRowContext(ctx, getCustomerAddress, arg.CustomerNo, arg.AddressID, arg.SalesSources)
 	var i GetCustomerAddressRow
 	err := row.Scan(
 		&i.AddressID,
@@ -173,7 +187,7 @@ WHERE o.customer_no = ?1
   AND (CAST(?4 AS TEXT) = '' OR o.invoice_date <= ?4)
   AND EXISTS (
       SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = o.order_id
-      AND (CAST(?5 AS TEXT) = ''
+      AND (CAST(?5 AS TEXT) = 'null'
            OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(?5, ''))))
   )
 `
@@ -215,17 +229,26 @@ func (q *Queries) GetCustomerHistorySummary(ctx context.Context, arg GetCustomer
 const getSalesperson = `-- name: GetSalesperson :one
 SELECT s.salesperson_no, s.name
 FROM salespeople s
-WHERE s.salesperson_no = ?
+WHERE s.salesperson_no = ?1
   AND EXISTS (
       SELECT 1 FROM orders o
       WHERE o.salesperson_no = s.salesperson_no
-        AND EXISTS (SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = o.order_id)
+         AND EXISTS (
+             SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = o.order_id
+             AND (CAST(?2 AS TEXT) = 'null'
+                  OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(?2, ''))))
+         )
   )
 `
 
+type GetSalespersonParams struct {
+	SalespersonNo string
+	SalesSources  string
+}
+
 // A directory entry alone does not make a salesperson reportable.
-func (q *Queries) GetSalesperson(ctx context.Context, salespersonNo string) (Salesperson, error) {
-	row := q.db.QueryRowContext(ctx, getSalesperson, salespersonNo)
+func (q *Queries) GetSalesperson(ctx context.Context, arg GetSalespersonParams) (Salesperson, error) {
+	row := q.db.QueryRowContext(ctx, getSalesperson, arg.SalespersonNo, arg.SalesSources)
 	var i Salesperson
 	err := row.Scan(&i.SalespersonNo, &i.Name)
 	return i, err
@@ -243,7 +266,7 @@ WHERE o.customer_no = ?1
   AND (CAST(?4 AS TEXT) = '' OR o.invoice_date <= ?4)
   AND EXISTS (
       SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = o.order_id
-      AND (CAST(?5 AS TEXT) = ''
+      AND (CAST(?5 AS TEXT) = 'null'
            OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(?5, ''))))
   )
 ORDER BY o.invoice_date DESC, o.invoice_no DESC, o.erp_invoice_type, o.order_id
@@ -330,7 +353,7 @@ WHERE o.customer_no = ?1
   AND (CAST(?4 AS TEXT) = '' OR o.invoice_date <= ?4)
   AND EXISTS (
       SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = o.order_id
-      AND (CAST(?5 AS TEXT) = ''
+      AND (CAST(?5 AS TEXT) = 'null'
            OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(?5, ''))))
   )
 ORDER BY o.invoice_date DESC, o.invoice_no DESC, o.erp_invoice_type, o.order_id, l.line_id
@@ -404,7 +427,7 @@ WITH purchases AS (
     WHERE o.document_type = 'purchase'
       AND EXISTS (
           SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = o.order_id
-          AND (CAST(?4 AS TEXT) = ''
+           AND (CAST(?4 AS TEXT) = 'null'
                OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(?4, ''))))
       )
 )
@@ -471,10 +494,20 @@ func (q *Queries) ListInactiveCustomers(ctx context.Context, arg ListInactiveCus
 
 const listInvoiceLines = `-- name: ListInvoiceLines :many
 SELECT item_code, item_code_desc, quantity_shipped, unit_price, extension_amount
-FROM order_lines
-WHERE order_id = ?
+FROM order_lines l
+WHERE l.order_id = ?1
+  AND EXISTS (
+      SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = l.order_id
+      AND (CAST(?2 AS TEXT) = 'null'
+           OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(?2, ''))))
+  )
 ORDER BY line_id
 `
+
+type ListInvoiceLinesParams struct {
+	OrderID      int64
+	SalesSources string
+}
 
 type ListInvoiceLinesRow struct {
 	ItemCode        string
@@ -484,8 +517,8 @@ type ListInvoiceLinesRow struct {
 	ExtensionAmount int64
 }
 
-func (q *Queries) ListInvoiceLines(ctx context.Context, orderID int64) ([]ListInvoiceLinesRow, error) {
-	rows, err := q.db.QueryContext(ctx, listInvoiceLines, orderID)
+func (q *Queries) ListInvoiceLines(ctx context.Context, arg ListInvoiceLinesParams) ([]ListInvoiceLinesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listInvoiceLines, arg.OrderID, arg.SalesSources)
 	if err != nil {
 		return nil, err
 	}
@@ -556,7 +589,7 @@ WHERE (CAST(?4 AS TEXT) = '' OR o.invoice_date >= ?4)
   AND (CAST(?7 AS TEXT) = '' OR o.salesperson_no = ?7)
   AND EXISTS (
       SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = o.order_id
-      AND (CAST(?8 AS TEXT) = ''
+      AND (CAST(?8 AS TEXT) = 'null'
            OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(?8, ''))))
    )
    AND (CAST(?3 AS TEXT) = ''
@@ -605,7 +638,8 @@ type ListInvoicesRow struct {
 }
 
 // When filtering by SKU, only matching lines contribute to sales.
-// Sales sources are a JSON array; an empty parameter means all reportable sources.
+// The server supplies allowed source codes as a JSON array, or JSON null for all
+// reportable sources. The empty parameter grants nothing.
 // Read matching SKU lines once, then fetch display fields only for the selected page.
 func (q *Queries) ListInvoices(ctx context.Context, arg ListInvoicesParams) ([]ListInvoicesRow, error) {
 	rows, err := q.db.QueryContext(ctx, listInvoices,
@@ -671,7 +705,7 @@ WHERE (CAST(?1 AS TEXT) = '' OR o.invoice_date >= ?1)
         ))
   AND EXISTS (
       SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = o.order_id
-      AND (CAST(?4 AS TEXT) = ''
+      AND (CAST(?4 AS TEXT) = 'null'
            OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(?4, ''))))
   )
 GROUP BY a.address_id
@@ -733,11 +767,13 @@ func (q *Queries) ListMapLocations(ctx context.Context, arg ListMapLocationsPara
 const listSalesSources = `-- name: ListSalesSources :many
 SELECT DISTINCT sales_source
 FROM order_sales_sources
+WHERE CAST(?1 AS TEXT) = 'null'
+   OR sales_source IN (SELECT value FROM json_each(NULLIF(?1, '')))
 ORDER BY sales_source = '', sales_source
 `
 
-func (q *Queries) ListSalesSources(ctx context.Context) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, listSalesSources)
+func (q *Queries) ListSalesSources(ctx context.Context, salesSources string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listSalesSources, salesSources)
 	if err != nil {
 		return nil, err
 	}
@@ -766,17 +802,22 @@ WHERE o.customer_no = ?1
   AND (INSTR(LOWER(o.ship_to_name), LOWER(?2)) > 0
        OR INSTR(LOWER(a.address1 || ' ' || a.address2 || ' ' || a.address3), LOWER(?2)) > 0
        OR INSTR(LOWER(a.city || ' ' || a.state || ' ' || a.zip || ' ' || a.country), LOWER(?2)) > 0)
-  AND EXISTS (SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = o.order_id)
+  AND EXISTS (
+      SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = o.order_id
+      AND (CAST(?3 AS TEXT) = 'null'
+           OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(?3, ''))))
+  )
 `
 
 type SearchCustomerAddressIDsParams struct {
 	CustomerNo    string
 	AddressSearch string
+	SalesSources  string
 }
 
 // Match historical names and full addresses once, so a renamed location keeps its full history.
 func (q *Queries) SearchCustomerAddressIDs(ctx context.Context, arg SearchCustomerAddressIDsParams) ([]int64, error) {
-	rows, err := q.db.QueryContext(ctx, searchCustomerAddressIDs, arg.CustomerNo, arg.AddressSearch)
+	rows, err := q.db.QueryContext(ctx, searchCustomerAddressIDs, arg.CustomerNo, arg.AddressSearch, arg.SalesSources)
 	if err != nil {
 		return nil, err
 	}

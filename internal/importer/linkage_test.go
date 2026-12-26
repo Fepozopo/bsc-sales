@@ -81,7 +81,7 @@ func TestRevisedImport(t *testing.T) {
 		})
 	}
 	customers, err := salesdb.New(db).ListInactiveCustomers(t.Context(), salesdb.ListInactiveCustomersParams{
-		Cutoff: "2023-01-01", PageSize: 50,
+		Cutoff: "2023-01-01", SalesSources: `["BSC","OAT"]`, PageSize: 50,
 	})
 	if err != nil || len(customers) != 1 || customers[0].PurchaseInvoiceNo != "00001" ||
 		customers[0].PurchaseInvoiceDate != "2022-01-01" {

@@ -106,7 +106,7 @@ func TestReportPagination(t *testing.T) {
 	`); err != nil {
 		t.Fatalf("seed pagination fixture: %v", err)
 	}
-	site := NewHandler(db)
+	site := NewPreviewHandler(db)
 
 	for _, tc := range []struct{ name, path, total string }{
 		{"invoice SKU results", "/invoices?from=2026-12-01&sku=pad-01&source=NORTH", "Matching item sales <strong>$7,060.00</strong>"},
@@ -233,7 +233,7 @@ func TestTypedInvoiceLinks(t *testing.T) {
 	`); err != nil {
 		t.Fatalf("add typed invoice fixture: %v", err)
 	}
-	site := NewHandler(db)
+	site := NewPreviewHandler(db)
 	body := getPage(t, site, "/invoices?q=000101&source=NORTH", http.StatusOK)
 	requireText(t, body, `href="/invoices/000101/IN?source=NORTH"`, `href="/invoices/000101/CM?source=NORTH"`)
 	getPage(t, site, "/invoices/000101?source=NORTH", http.StatusFound)
@@ -311,7 +311,7 @@ func TestSalespersonHistory(t *testing.T) {
 	if _, err := db.ExecContext(t.Context(), "INSERT INTO salespeople VALUES ('FUTURE', 'Directory Only')"); err != nil {
 		t.Fatal(err)
 	}
-	site := NewHandler(db)
+	site := NewPreviewHandler(db)
 	getPage(t, site, "/salespeople/FUTURE", http.StatusNotFound)
 	for _, target := range []string{"/invoices", "/invoices/000103"} {
 		body := getPage(t, site, target, http.StatusOK)
@@ -394,7 +394,7 @@ func TestInactiveCustomersPagination(t *testing.T) {
 	`); err != nil {
 		t.Fatalf("seed inactive customers: %v", err)
 	}
-	site := NewHandler(db)
+	site := NewPreviewHandler(db)
 	const target = "/inactive-customers?cutoff=2024-01-01&source=NORTH"
 	first := getPage(t, site, target, http.StatusOK)
 	requireText(t, first, "52 customers", "Showing 1–50 of 52", `href="/customers/IC001?source=NORTH"`,
@@ -499,11 +499,11 @@ func TestCustomerAddressSearch(t *testing.T) {
 	excludeText(t, body, "/invoices/000101", "/invoices/000102", "/invoices/000103")
 }
 
-// testSite returns a handler backed by a seeded SQLite database and registers
-// database cleanup with the test.
+// testSite returns a local preview handler backed by a seeded SQLite database
+// and registers database cleanup with the test.
 func testSite(t *testing.T) http.Handler {
 	t.Helper()
-	return NewHandler(testDB(t))
+	return NewPreviewHandler(testDB(t))
 }
 
 // testDB applies the product's Goose migrations to a temporary SQLite database

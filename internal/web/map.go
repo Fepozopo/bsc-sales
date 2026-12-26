@@ -113,6 +113,7 @@ func (s site) salesMap(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	allowedSources := salesSourcesParam(r, sources.Selected)
 	page := salesMapPage{
 		Header: pageHeader(r, "Sales map", "sales-map", sources.Selected),
 		Dates:  dates, Salesperson: rep, Sources: sources,
@@ -153,7 +154,7 @@ func (s site) salesMap(w http.ResponseWriter, r *http.Request) {
 	queries := s.queries.WithTx(tx)
 	locations, err := queries.ListMapLocations(ctx, salesdb.ListMapLocationsParams{
 		DateFrom: dates.DateFrom, DateTo: dates.DateTo, Salesperson: rep,
-		SalesSources: sources.Selected.sqlValue(),
+		SalesSources: allowedSources,
 	})
 	if err != nil {
 		serverError(w, err)
@@ -175,7 +176,7 @@ func (s site) salesMap(w http.ResponseWriter, r *http.Request) {
 		ids, _ := json.Marshal(addressIDs) // A slice of integers always encodes.
 		page.Invoices, err = queries.ListInvoices(ctx, salesdb.ListInvoicesParams{
 			DateFrom: dates.DateFrom, DateTo: dates.DateTo, Salesperson: rep,
-			SalesSources: sources.Selected.sqlValue(), ShipToIds: string(ids),
+			SalesSources: allowedSources, ShipToIds: string(ids),
 			PageSize: reportPageSize, PageOffset: offset,
 		})
 		if err != nil {

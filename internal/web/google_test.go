@@ -88,8 +88,8 @@ func TestGoogleSignIn(t *testing.T) {
 		},
 		verifier: oidc.NewVerifier(googleIssuer, &oidc.StaticKeySet{PublicKeys: []crypto.PublicKey{&key.PublicKey}}, &oidc.Config{ClientID: clientID}),
 	}
-	reports := testSite(t)
-	h := a.routes(reports)
+	db := testDB(t)
+	h := a.routes(NewHandler(db))
 
 	request := func(method, path string, cookie *http.Cookie, want int) *httptest.ResponseRecorder {
 		t.Helper()
@@ -141,7 +141,7 @@ func TestGoogleSignIn(t *testing.T) {
 	report := request(http.MethodGet, "/invoices", session, http.StatusOK)
 	header, _, _ := strings.Cut(report.Body.String(), "</header>")
 	requireText(t, header, email, `method="post" action="/logout"`, "Sign out")
-	if strings.Contains(getPage(t, reports, "/invoices", http.StatusOK), `action="/logout"`) {
+	if strings.Contains(getPage(t, NewPreviewHandler(db), "/invoices", http.StatusOK), `action="/logout"`) {
 		t.Error("local preview unexpectedly offers sign-out")
 	}
 	logout := request(http.MethodPost, "/logout", session, http.StatusSeeOther)

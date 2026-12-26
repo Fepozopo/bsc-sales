@@ -33,10 +33,7 @@ type googleSignIn struct {
 	verifier *oidc.IDTokenVerifier
 }
 
-// signedInEmailKey identifies the current account in a protected request context.
-type signedInEmailKey struct{}
-
-// WithGoogleSignIn wraps reports with Google sign-in and the operator allowlist.
+// WithGoogleSignIn wraps reports with Google sign-in and current account grants.
 // This configuration is for the localhost server; its cookies use loopback HTTP.
 func WithGoogleSignIn(ctx context.Context, reports http.Handler, store *access.Store, clientID, secret string) (http.Handler, error) {
 	ctx, cancel := context.WithTimeout(ctx, googleTimeout)
@@ -60,7 +57,8 @@ func WithGoogleSignIn(ctx context.Context, reports http.Handler, store *access.S
 	return auth.routes(reports), nil
 }
 
-// routes exposes only the login endpoints and public stylesheet without a session.
+// routes exposes only the login endpoints and public stylesheet without a session,
+// and passes the account's current grant to each protected request.
 func (a googleSignIn) routes(reports http.Handler) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /login", func(w http.ResponseWriter, r *http.Request) {
@@ -72,10 +70,10 @@ func (a googleSignIn) routes(reports http.Handler) http.Handler {
 	mux.Handle("GET /style.css", reports)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if cookie, err := r.Cookie(sessionCookie); err == nil {
-			email, err := a.store.SessionEmail(r.Context(), cookie.Value)
+			account, err := a.store.SessionAccount(r.Context(), cookie.Value)
 			switch {
 			case err == nil:
-				ctx := context.WithValue(r.Context(), signedInEmailKey{}, email)
+				ctx := context.WithValue(r.Context(), reportAccountKey{}, account)
 				reports.ServeHTTP(w, r.WithContext(ctx))
 				return
 			case !errors.Is(err, sql.ErrNoRows):

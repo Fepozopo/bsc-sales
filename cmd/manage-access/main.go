@@ -1,8 +1,9 @@
-// Command manage-access approves or revokes Google accounts for BSC Sales Explorer.
+// Command manage-access manages Google account approvals and sales-source grants.
 package main
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"flag"
 	"fmt"
@@ -13,33 +14,92 @@ import (
 	"github.com/Fepozopo/bsc-sales/internal/access"
 )
 
-// main validates flags and applies an operator's approval or revocation.
+// main validates flags and runs the requested access administration command.
 func main() {
 	database := flag.String("access-db", "", "path to the server's separate access database")
 	subject := flag.String("google-account-id", "", "Google account ID confirmed through a work channel, for approval only")
+	var scope access.SalesScope
+	flag.BoolVar(&scope.All, "all-sources", false, "grant all reportable sources, for set-sources only")
+	flag.Func("source", "grant an exact source code; repeat as needed or use -source= for (Blank)", func(code string) error {
+		scope.Sources = append(scope.Sources, code)
+		return nil
+	})
 	flag.Usage = func() {
-		fmt.Fprintln(flag.CommandLine.Output(), "Usage: manage-access -access-db PATH [-google-account-id ID] {approve|revoke} EMAIL")
+		fmt.Fprintln(flag.CommandLine.Output(), `Usage:
+  manage-access -access-db PATH list
+  manage-access -access-db PATH [-google-account-id ID] approve EMAIL
+  manage-access -access-db PATH revoke EMAIL
+  manage-access -access-db PATH [-all-sources | -source CODE ...] set-sources EMAIL
+  Use set-sources without grant flags to clear the account's sources.`)
 		flag.PrintDefaults()
 	}
 	flag.Parse()
 	action, email := flag.Arg(0), flag.Arg(1)
-	if *database == "" || flag.NArg() != 2 || (action != "approve" && action != "revoke") ||
-		(action == "revoke" && *subject != "") || strings.TrimSpace(*subject) != *subject {
+	validAction := (action == "list" && flag.NArg() == 1) ||
+		((action == "approve" || action == "revoke" || action == "set-sources") && flag.NArg() == 2)
+	hasScope := scope.All || len(scope.Sources) > 0
+	if *database == "" || !validAction || (action != "approve" && *subject != "") ||
+		strings.TrimSpace(*subject) != *subject || (action != "set-sources" && hasScope) ||
+		(scope.All && len(scope.Sources) > 0) {
 		flag.Usage()
 		os.Exit(2)
 	}
-	if err := updateAccess(*database, email, *subject, action == "approve"); err != nil {
+	if err := run(*database, action, email, *subject, scope); err != nil {
 		log.Fatal(err)
 	}
-	fmt.Printf("%s: %s\n", action, email)
 }
 
-// updateAccess applies one approval change to database and closes the store.
-func updateAccess(database, email, subject string, approved bool) error {
+// run lists approvals with grants or applies one access change to the database.
+func run(database, action, email, subject string, scope access.SalesScope) (err error) {
 	ctx := context.Background()
 	store, err := access.Open(ctx, database)
 	if err != nil {
 		return err
 	}
-	return errors.Join(store.SetApproval(ctx, email, subject, approved), store.Close())
+	defer func() { err = errors.Join(err, store.Close()) }()
+
+	switch action {
+	case "list":
+		accounts, err := store.ListAccounts(ctx)
+		if err != nil {
+			return err
+		}
+		for _, account := range accounts {
+			fmt.Printf("%s\t%s\n", account.Email, describeScope(account.Scope))
+		}
+		return nil
+	case "set-sources":
+		if err := store.SetSalesScope(ctx, email, scope); errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("no approval for %s", email)
+		} else if err != nil {
+			return err
+		}
+	case "approve", "revoke":
+		if err := store.SetApproval(ctx, email, subject, action == "approve"); err != nil {
+			return err
+		}
+	default:
+		return fmt.Errorf("unknown access command %q", action)
+	}
+	fmt.Printf("%s: %s\n", action, email)
+	return nil
+}
+
+// describeScope formats the grant, distinguishing (Blank) from an empty grant.
+func describeScope(scope access.SalesScope) string {
+	if scope.All {
+		return "all sources"
+	}
+	if len(scope.Sources) == 0 {
+		return "no sources"
+	}
+	codes := make([]string, 0, len(scope.Sources))
+	for _, code := range scope.Sources {
+		if code == "" {
+			codes = append(codes, "(Blank)")
+		} else {
+			codes = append(codes, fmt.Sprintf("%q", code))
+		}
+	}
+	return strings.Join(codes, ", ")
 }

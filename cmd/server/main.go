@@ -55,10 +55,11 @@ func run(ctx context.Context, database, accessDB string) (err error) {
 		}
 	}()
 
-	handler := web.NewHandler(db)
+	var handler http.Handler
 	mux := http.NewServeMux()
 	startURL := "http://localhost:8080 (Google sign-in)"
 	if accessDB == "" {
+		handler = web.NewPreviewHandler(db)
 		mux.Handle("127.0.0.1/", handler)
 		startURL = "http://127.0.0.1:8080 (local preview; no sign-in)"
 	} else {
@@ -71,7 +72,7 @@ func run(ctx context.Context, database, accessDB string) (err error) {
 			return fmt.Errorf("open access database: %w", openErr)
 		}
 		defer func() { err = errors.Join(err, store.Close()) }()
-		handler, err = web.WithGoogleSignIn(ctx, handler, store, clientID, secret)
+		handler, err = web.WithGoogleSignIn(ctx, web.NewHandler(db), store, clientID, secret)
 		if err != nil {
 			return fmt.Errorf("configure Google sign-in: %w", err)
 		}
