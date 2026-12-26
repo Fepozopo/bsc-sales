@@ -6,56 +6,81 @@ ORDER BY sales_source = '', sales_source;
 -- name: ListInvoices :many
 -- When filtering by SKU, only matching lines contribute to sales.
 -- Sales sources are a JSON array; an empty parameter means all reportable sources.
--- Window totals cover every matching row, before the displayed page is selected.
-WITH matching AS (
-SELECT o.invoice_no, o.erp_invoice_type, o.invoice_date, o.customer_no, o.bill_to_name,
-       s.salesperson_no, s.name AS salesperson_name, a.city, a.state, a.zip, a.country,
-       CAST(CASE WHEN CAST(sqlc.arg(sku) AS TEXT) = '' THEN o.invoice_total
-                 ELSE (SELECT SUM(l.extension_amount) FROM order_lines l
-                        WHERE l.order_id = o.order_id AND l.item_code = sqlc.arg(sku) COLLATE NOCASE)
-            END AS INTEGER) AS sales_amount
-FROM orders o
-JOIN salespeople s ON s.salesperson_no = o.salesperson_no
-JOIN ship_to_addresses a ON a.address_id = o.ship_to_address_id
-WHERE (CAST(sqlc.arg(search) AS TEXT) = '' OR o.customer_no = sqlc.arg(search)
+-- Read matching SKU lines once, then fetch display fields only for the selected page.
+WITH sku_sales AS (
+    SELECT l.order_id, SUM(l.extension_amount) AS sales_amount
+    FROM order_lines l
+    WHERE l.item_code = NULLIF(CAST(sqlc.arg(sku) AS TEXT), '') COLLATE NOCASE
+    GROUP BY l.order_id
+), searchable_orders AS (
+    SELECT o.order_id, o.invoice_total, o.invoice_date, o.invoice_no, o.erp_invoice_type,
+           o.salesperson_no, o.ship_to_address_id
+    FROM orders o
+    WHERE CAST(sqlc.arg(search) AS TEXT) = '' OR o.customer_no = sqlc.arg(search)
        OR o.invoice_no = sqlc.arg(search)
-       OR instr(lower(o.bill_to_name), lower(sqlc.arg(search))) > 0)
-  AND (CAST(sqlc.arg(date_from) AS TEXT) = '' OR o.invoice_date >= sqlc.arg(date_from))
+       OR instr(lower(o.bill_to_name), lower(sqlc.arg(search))) > 0
+), candidates AS (
+    SELECT o.order_id, o.invoice_total AS sales_amount
+    FROM searchable_orders o
+    WHERE CAST(sqlc.arg(sku) AS TEXT) = ''
+      AND CAST(sqlc.arg(ship_to_ids) AS TEXT) = ''
+    UNION ALL
+    SELECT o.order_id, o.invoice_total
+    FROM orders o
+    WHERE CAST(sqlc.arg(sku) AS TEXT) = ''
+      AND o.ship_to_address_id IN (SELECT value FROM json_each(NULLIF(sqlc.arg(ship_to_ids), '')))
+    UNION ALL
+    SELECT sku_sales.order_id, sku_sales.sales_amount FROM sku_sales
+), page AS (
+SELECT o.order_id, o.invoice_date, o.invoice_no, o.erp_invoice_type,
+       CAST(c.sales_amount AS INTEGER) AS sales_amount,
+       COUNT(*) OVER () AS match_count,
+       CAST(SUM(c.sales_amount) OVER () AS INTEGER) AS match_sales
+FROM candidates c
+JOIN searchable_orders o ON o.order_id = c.order_id
+WHERE (CAST(sqlc.arg(date_from) AS TEXT) = '' OR o.invoice_date >= sqlc.arg(date_from))
   AND (CAST(sqlc.arg(date_to) AS TEXT) = '' OR o.invoice_date <= sqlc.arg(date_to))
   AND (CAST(sqlc.arg(salesperson) AS TEXT) = ''
-       OR instr(lower(o.salesperson_no), lower(sqlc.arg(salesperson))) > 0
-       OR instr(lower(s.name), lower(sqlc.arg(salesperson))) > 0)
+        OR instr(lower(o.salesperson_no), lower(sqlc.arg(salesperson))) > 0
+        OR EXISTS (
+            SELECT 1 FROM salespeople s WHERE s.salesperson_no = o.salesperson_no
+              AND instr(lower(s.name), lower(sqlc.arg(salesperson))) > 0
+        ))
   AND (CAST(sqlc.arg(salesperson_no) AS TEXT) = '' OR o.salesperson_no = sqlc.arg(salesperson_no))
-  AND (sqlc.arg(sku) = '' OR EXISTS (
-       SELECT 1 FROM order_lines l WHERE l.order_id = o.order_id AND l.item_code = sqlc.arg(sku) COLLATE NOCASE
-  ))
   AND EXISTS (
       SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = o.order_id
       AND (CAST(sqlc.arg(sales_sources) AS TEXT) = ''
            OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(sqlc.arg(sales_sources), ''))))
    )
-  AND (CAST(sqlc.arg(ship_to_ids) AS TEXT) = ''
-       OR o.ship_to_address_id IN (SELECT value FROM json_each(NULLIF(sqlc.arg(ship_to_ids), ''))))
+   AND (CAST(sqlc.arg(ship_to_ids) AS TEXT) = ''
+        OR o.ship_to_address_id IN (SELECT value FROM json_each(NULLIF(sqlc.arg(ship_to_ids), ''))))
+ORDER BY o.invoice_date DESC, o.invoice_no DESC, o.erp_invoice_type
+LIMIT sqlc.arg(page_size) OFFSET sqlc.arg(page_offset)
 )
-SELECT matching.*, COUNT(*) OVER () AS match_count,
-       CAST(SUM(sales_amount) OVER () AS INTEGER) AS match_sales
-FROM matching
-ORDER BY invoice_date DESC, invoice_no DESC, erp_invoice_type
-LIMIT sqlc.arg(page_size) OFFSET sqlc.arg(page_offset);
+SELECT page.invoice_no, page.erp_invoice_type, page.invoice_date, o.customer_no, o.bill_to_name,
+       s.salesperson_no, s.name AS salesperson_name, a.city, a.state, a.zip, a.country,
+       page.sales_amount, page.match_count, page.match_sales
+FROM page
+JOIN orders o ON o.order_id = page.order_id
+JOIN salespeople s ON s.salesperson_no = o.salesperson_no
+JOIN ship_to_addresses a ON a.address_id = o.ship_to_address_id
+ORDER BY page.invoice_date DESC, page.invoice_no DESC, page.erp_invoice_type;
 
 -- name: ListMapLocations :many
--- Return location totals instead of materializing an invoice list for the map.
--- Keep address IDs so ZIP drill-down can use the same geographic matches.
+-- Return one row per address for the national off-map count and map drill-down.
+-- Only look up salesperson names when a salesperson filter is present.
 SELECT a.address_id, a.country, a.state, a.zip,
        COUNT(*) AS invoice_count, CAST(SUM(o.invoice_total) AS INTEGER) AS net_sales
 FROM orders o
-JOIN salespeople s ON s.salesperson_no = o.salesperson_no
 JOIN ship_to_addresses a ON a.address_id = o.ship_to_address_id
 WHERE (CAST(sqlc.arg(date_from) AS TEXT) = '' OR o.invoice_date >= sqlc.arg(date_from))
   AND (CAST(sqlc.arg(date_to) AS TEXT) = '' OR o.invoice_date <= sqlc.arg(date_to))
   AND (CAST(sqlc.arg(salesperson) AS TEXT) = ''
        OR instr(lower(o.salesperson_no), lower(sqlc.arg(salesperson))) > 0
-       OR instr(lower(s.name), lower(sqlc.arg(salesperson))) > 0)
+        OR EXISTS (
+            SELECT 1 FROM salespeople s WHERE s.salesperson_no = o.salesperson_no
+              AND instr(lower(s.name), lower(sqlc.arg(salesperson))) > 0
+        ))
   AND EXISTS (
       SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = o.order_id
       AND (CAST(sqlc.arg(sales_sources) AS TEXT) = ''
@@ -107,8 +132,9 @@ LIMIT 1;
 
 -- name: ListInactiveCustomers :many
 -- Rank purchases within the selected sales sources before applying the cutoff.
+-- Keep the ranking on the purchase index and look up names only for matches.
 WITH purchases AS (
-    SELECT customer_no, bill_to_name, invoice_no, erp_invoice_type, invoice_date,
+    SELECT order_id, customer_no, invoice_no, invoice_date,
            ROW_NUMBER() OVER (
                PARTITION BY customer_no ORDER BY invoice_date DESC, invoice_no DESC
            ) AS recency
@@ -120,11 +146,11 @@ WITH purchases AS (
                OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(sqlc.arg(sales_sources), ''))))
       )
 )
-SELECT customer_no, bill_to_name, invoice_no AS purchase_invoice_no, erp_invoice_type,
-       invoice_date AS purchase_invoice_date, COUNT(*) OVER () AS match_count
-FROM purchases
-WHERE recency = 1 AND invoice_date <= CAST(sqlc.arg(cutoff) AS TEXT)
-ORDER BY invoice_date, bill_to_name, customer_no
+SELECT p.customer_no, o.bill_to_name, p.invoice_no AS purchase_invoice_no, o.erp_invoice_type,
+       p.invoice_date AS purchase_invoice_date, COUNT(*) OVER () AS match_count
+FROM purchases p JOIN orders o ON o.order_id = p.order_id
+WHERE p.recency = 1 AND p.invoice_date <= CAST(sqlc.arg(cutoff) AS TEXT)
+ORDER BY p.invoice_date, o.bill_to_name, p.customer_no
 LIMIT sqlc.arg(page_size) OFFSET sqlc.arg(page_offset);
 
 -- name: GetCustomerAddress :one

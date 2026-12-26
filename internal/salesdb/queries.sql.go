@@ -396,7 +396,7 @@ func (q *Queries) ListCustomerItems(ctx context.Context, arg ListCustomerItemsPa
 
 const listInactiveCustomers = `-- name: ListInactiveCustomers :many
 WITH purchases AS (
-    SELECT customer_no, bill_to_name, invoice_no, erp_invoice_type, invoice_date,
+    SELECT order_id, customer_no, invoice_no, invoice_date,
            ROW_NUMBER() OVER (
                PARTITION BY customer_no ORDER BY invoice_date DESC, invoice_no DESC
            ) AS recency
@@ -408,11 +408,11 @@ WITH purchases AS (
                OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(?4, ''))))
       )
 )
-SELECT customer_no, bill_to_name, invoice_no AS purchase_invoice_no, erp_invoice_type,
-       invoice_date AS purchase_invoice_date, COUNT(*) OVER () AS match_count
-FROM purchases
-WHERE recency = 1 AND invoice_date <= CAST(?1 AS TEXT)
-ORDER BY invoice_date, bill_to_name, customer_no
+SELECT p.customer_no, o.bill_to_name, p.invoice_no AS purchase_invoice_no, o.erp_invoice_type,
+       p.invoice_date AS purchase_invoice_date, COUNT(*) OVER () AS match_count
+FROM purchases p JOIN orders o ON o.order_id = p.order_id
+WHERE p.recency = 1 AND p.invoice_date <= CAST(?1 AS TEXT)
+ORDER BY p.invoice_date, o.bill_to_name, p.customer_no
 LIMIT ?3 OFFSET ?2
 `
 
@@ -433,6 +433,7 @@ type ListInactiveCustomersRow struct {
 }
 
 // Rank purchases within the selected sales sources before applying the cutoff.
+// Keep the ranking on the purchase index and look up names only for matches.
 func (q *Queries) ListInactiveCustomers(ctx context.Context, arg ListInactiveCustomersParams) ([]ListInactiveCustomersRow, error) {
 	rows, err := q.db.QueryContext(ctx, listInactiveCustomers,
 		arg.Cutoff,
@@ -513,54 +514,77 @@ func (q *Queries) ListInvoiceLines(ctx context.Context, orderID int64) ([]ListIn
 }
 
 const listInvoices = `-- name: ListInvoices :many
-WITH matching AS (
-SELECT o.invoice_no, o.erp_invoice_type, o.invoice_date, o.customer_no, o.bill_to_name,
-       s.salesperson_no, s.name AS salesperson_name, a.city, a.state, a.zip, a.country,
-       CAST(CASE WHEN CAST(?3 AS TEXT) = '' THEN o.invoice_total
-                 ELSE (SELECT SUM(l.extension_amount) FROM order_lines l
-                        WHERE l.order_id = o.order_id AND l.item_code = ?3 COLLATE NOCASE)
-            END AS INTEGER) AS sales_amount
-FROM orders o
-JOIN salespeople s ON s.salesperson_no = o.salesperson_no
-JOIN ship_to_addresses a ON a.address_id = o.ship_to_address_id
-WHERE (CAST(?4 AS TEXT) = '' OR o.customer_no = ?4
-       OR o.invoice_no = ?4
-       OR instr(lower(o.bill_to_name), lower(?4)) > 0)
-  AND (CAST(?5 AS TEXT) = '' OR o.invoice_date >= ?5)
-  AND (CAST(?6 AS TEXT) = '' OR o.invoice_date <= ?6)
-  AND (CAST(?7 AS TEXT) = ''
-       OR instr(lower(o.salesperson_no), lower(?7)) > 0
-       OR instr(lower(s.name), lower(?7)) > 0)
-  AND (CAST(?8 AS TEXT) = '' OR o.salesperson_no = ?8)
-  AND (?3 = '' OR EXISTS (
-       SELECT 1 FROM order_lines l WHERE l.order_id = o.order_id AND l.item_code = ?3 COLLATE NOCASE
-  ))
+WITH sku_sales AS (
+    SELECT l.order_id, SUM(l.extension_amount) AS sales_amount
+    FROM order_lines l
+    WHERE l.item_code = NULLIF(CAST(?1 AS TEXT), '') COLLATE NOCASE
+    GROUP BY l.order_id
+), searchable_orders AS (
+    SELECT o.order_id, o.invoice_total, o.invoice_date, o.invoice_no, o.erp_invoice_type,
+           o.salesperson_no, o.ship_to_address_id
+    FROM orders o
+    WHERE CAST(?2 AS TEXT) = '' OR o.customer_no = ?2
+       OR o.invoice_no = ?2
+       OR instr(lower(o.bill_to_name), lower(?2)) > 0
+), candidates AS (
+    SELECT o.order_id, o.invoice_total AS sales_amount
+    FROM searchable_orders o
+    WHERE CAST(?1 AS TEXT) = ''
+      AND CAST(?3 AS TEXT) = ''
+    UNION ALL
+    SELECT o.order_id, o.invoice_total
+    FROM orders o
+    WHERE CAST(?1 AS TEXT) = ''
+      AND o.ship_to_address_id IN (SELECT value FROM json_each(NULLIF(?3, '')))
+    UNION ALL
+    SELECT sku_sales.order_id, sku_sales.sales_amount FROM sku_sales
+), page AS (
+SELECT o.order_id, o.invoice_date, o.invoice_no, o.erp_invoice_type,
+       CAST(c.sales_amount AS INTEGER) AS sales_amount,
+       COUNT(*) OVER () AS match_count,
+       CAST(SUM(c.sales_amount) OVER () AS INTEGER) AS match_sales
+FROM candidates c
+JOIN searchable_orders o ON o.order_id = c.order_id
+WHERE (CAST(?4 AS TEXT) = '' OR o.invoice_date >= ?4)
+  AND (CAST(?5 AS TEXT) = '' OR o.invoice_date <= ?5)
+  AND (CAST(?6 AS TEXT) = ''
+        OR instr(lower(o.salesperson_no), lower(?6)) > 0
+        OR EXISTS (
+            SELECT 1 FROM salespeople s WHERE s.salesperson_no = o.salesperson_no
+              AND instr(lower(s.name), lower(?6)) > 0
+        ))
+  AND (CAST(?7 AS TEXT) = '' OR o.salesperson_no = ?7)
   AND EXISTS (
       SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = o.order_id
-      AND (CAST(?9 AS TEXT) = ''
-           OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(?9, ''))))
+      AND (CAST(?8 AS TEXT) = ''
+           OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(?8, ''))))
    )
-  AND (CAST(?10 AS TEXT) = ''
-       OR o.ship_to_address_id IN (SELECT value FROM json_each(NULLIF(?10, ''))))
+   AND (CAST(?3 AS TEXT) = ''
+        OR o.ship_to_address_id IN (SELECT value FROM json_each(NULLIF(?3, ''))))
+ORDER BY o.invoice_date DESC, o.invoice_no DESC, o.erp_invoice_type
+LIMIT ?10 OFFSET ?9
 )
-SELECT matching.invoice_no, matching.erp_invoice_type, matching.invoice_date, matching.customer_no, matching.bill_to_name, matching.salesperson_no, matching.salesperson_name, matching.city, matching.state, matching.zip, matching.country, matching.sales_amount, COUNT(*) OVER () AS match_count,
-       CAST(SUM(sales_amount) OVER () AS INTEGER) AS match_sales
-FROM matching
-ORDER BY invoice_date DESC, invoice_no DESC, erp_invoice_type
-LIMIT ?2 OFFSET ?1
+SELECT page.invoice_no, page.erp_invoice_type, page.invoice_date, o.customer_no, o.bill_to_name,
+       s.salesperson_no, s.name AS salesperson_name, a.city, a.state, a.zip, a.country,
+       page.sales_amount, page.match_count, page.match_sales
+FROM page
+JOIN orders o ON o.order_id = page.order_id
+JOIN salespeople s ON s.salesperson_no = o.salesperson_no
+JOIN ship_to_addresses a ON a.address_id = o.ship_to_address_id
+ORDER BY page.invoice_date DESC, page.invoice_no DESC, page.erp_invoice_type
 `
 
 type ListInvoicesParams struct {
-	PageOffset    int64
-	PageSize      int64
 	Sku           string
 	Search        string
+	ShipToIds     string
 	DateFrom      string
 	DateTo        string
 	Salesperson   string
 	SalespersonNo string
 	SalesSources  string
-	ShipToIds     string
+	PageOffset    int64
+	PageSize      int64
 }
 
 type ListInvoicesRow struct {
@@ -582,19 +606,19 @@ type ListInvoicesRow struct {
 
 // When filtering by SKU, only matching lines contribute to sales.
 // Sales sources are a JSON array; an empty parameter means all reportable sources.
-// Window totals cover every matching row, before the displayed page is selected.
+// Read matching SKU lines once, then fetch display fields only for the selected page.
 func (q *Queries) ListInvoices(ctx context.Context, arg ListInvoicesParams) ([]ListInvoicesRow, error) {
 	rows, err := q.db.QueryContext(ctx, listInvoices,
-		arg.PageOffset,
-		arg.PageSize,
 		arg.Sku,
 		arg.Search,
+		arg.ShipToIds,
 		arg.DateFrom,
 		arg.DateTo,
 		arg.Salesperson,
 		arg.SalespersonNo,
 		arg.SalesSources,
-		arg.ShipToIds,
+		arg.PageOffset,
+		arg.PageSize,
 	)
 	if err != nil {
 		return nil, err
@@ -636,13 +660,15 @@ const listMapLocations = `-- name: ListMapLocations :many
 SELECT a.address_id, a.country, a.state, a.zip,
        COUNT(*) AS invoice_count, CAST(SUM(o.invoice_total) AS INTEGER) AS net_sales
 FROM orders o
-JOIN salespeople s ON s.salesperson_no = o.salesperson_no
 JOIN ship_to_addresses a ON a.address_id = o.ship_to_address_id
 WHERE (CAST(?1 AS TEXT) = '' OR o.invoice_date >= ?1)
   AND (CAST(?2 AS TEXT) = '' OR o.invoice_date <= ?2)
   AND (CAST(?3 AS TEXT) = ''
        OR instr(lower(o.salesperson_no), lower(?3)) > 0
-       OR instr(lower(s.name), lower(?3)) > 0)
+        OR EXISTS (
+            SELECT 1 FROM salespeople s WHERE s.salesperson_no = o.salesperson_no
+              AND instr(lower(s.name), lower(?3)) > 0
+        ))
   AND EXISTS (
       SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = o.order_id
       AND (CAST(?4 AS TEXT) = ''
@@ -667,8 +693,8 @@ type ListMapLocationsRow struct {
 	NetSales     int64
 }
 
-// Return location totals instead of materializing an invoice list for the map.
-// Keep address IDs so ZIP drill-down can use the same geographic matches.
+// Return one row per address for the national off-map count and map drill-down.
+// Only look up salesperson names when a salesperson filter is present.
 func (q *Queries) ListMapLocations(ctx context.Context, arg ListMapLocationsParams) ([]ListMapLocationsRow, error) {
 	rows, err := q.db.QueryContext(ctx, listMapLocations,
 		arg.DateFrom,
