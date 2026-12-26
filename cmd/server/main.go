@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Fepozopo/bsc-sales/internal/access"
 	"github.com/Fepozopo/bsc-sales/internal/web"
 	_ "modernc.org/sqlite" // Register the pure-Go SQLite driver with database/sql.
 )
@@ -26,22 +27,24 @@ const localAddress = "127.0.0.1:8080"
 // main reads the required database flag and serves until interrupted.
 func main() {
 	database := flag.String("database", "", "path to an existing, migrated private SQLite database")
+	accessDB := flag.String("access-db", "", "path to the separate Google account and session database")
+	preview := flag.Bool("local-preview", false, "allow unauthenticated reports on loopback only")
 	flag.Parse()
-	if *database == "" || flag.NArg() != 0 {
+	if *database == "" || (*accessDB == "" && !*preview) || (*accessDB != "" && *preview) || flag.NArg() != 0 {
 		flag.Usage()
 		os.Exit(2)
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := run(ctx, *database); err != nil {
+	if err := run(ctx, *database, *accessDB); err != nil {
 		log.Fatal(err)
 	}
 }
 
-// run serves read-only reports for database on loopback until ctx is canceled
-// and returns any startup, serving, or cleanup error.
-func run(ctx context.Context, database string) (err error) {
+// run serves read-only reports on loopback until ctx is canceled. An empty
+// accessDB is only supplied for explicit local preview mode.
+func run(ctx context.Context, database, accessDB string) (err error) {
 	db, err := openDatabase(ctx, database)
 	if err != nil {
 		return err
@@ -52,19 +55,36 @@ func run(ctx context.Context, database string) (err error) {
 		}
 	}()
 
+	handler := web.NewHandler(db)
+	mux := http.NewServeMux()
+	startURL := "http://localhost:8080 (Google sign-in)"
+	if accessDB == "" {
+		mux.Handle("127.0.0.1/", handler)
+		startURL = "http://127.0.0.1:8080 (local preview; no sign-in)"
+	} else {
+		clientID, secret := os.Getenv("GOOGLE_CLIENT_ID"), os.Getenv("GOOGLE_CLIENT_SECRET")
+		if clientID == "" || secret == "" {
+			return errors.New("set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET for Google sign-in")
+		}
+		store, openErr := access.Open(ctx, accessDB)
+		if openErr != nil {
+			return fmt.Errorf("open access database: %w", openErr)
+		}
+		defer func() { err = errors.Join(err, store.Close()) }()
+		handler, err = web.WithGoogleSignIn(ctx, handler, store, clientID, secret)
+		if err != nil {
+			return fmt.Errorf("configure Google sign-in: %w", err)
+		}
+	}
+	// A browser visiting a different hostname must not get loopback reports.
+	mux.Handle("localhost/", handler)
 	listener, err := net.Listen("tcp4", localAddress)
 	if err != nil {
 		return err
 	}
-	handler := web.NewHandler(db)
-	// Until sign-in exists, serve only loopback Host headers as well as binding
-	// to loopback. A browser visiting another hostname must not get these reports.
-	mux := http.NewServeMux()
-	mux.Handle("127.0.0.1/", handler)
-	mux.Handle("localhost/", handler)
 	server := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	stopped := make(chan error, 1)
-	log.Printf("BSC Sales Explorer: http://%s (local preview; no sign-in)", listener.Addr())
+	log.Printf("BSC Sales Explorer: %s", startURL)
 	go func() {
 		stopped <- server.Serve(listener)
 	}()

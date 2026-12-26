@@ -7,10 +7,55 @@ BSC Sales Explorer shows invoices, customer and salesperson histories, inactive 
 Use Go 1.27.5 or newer. Pass the path to an existing, migrated SQLite database with owner-only permissions:
 
 ```sh
-go run ./cmd/server -database /path/to/private/history.sqlite
+go run ./cmd/server -local-preview -database /path/to/private/history.sqlite
 ```
 
-Open [http://127.0.0.1:8080](http://127.0.0.1:8080). Press Ctrl+C to stop. The server opens the database read-only and binds to loopback until sign-in and access controls are in place. It neither runs migrations nor loads a test fixture or reads Excel files.
+Open [http://127.0.0.1:8080](http://127.0.0.1:8080). Press Ctrl+C to stop. This explicit preview mode has no sign-in. The server binds to loopback and opens the sales database read-only.
+
+## Test Google sign-in locally
+
+1. In [Google Auth Platform](https://console.cloud.google.com/auth/overview), configure the app's branding and audience. Choose **External** if testers use Google accounts outside your Google Workspace organization, and add test users in Google if your app's testing configuration requires it.
+2. Under **Clients**, create an OAuth client of type **Web application**. Add `http://localhost:8080/auth/google/callback` as an **Authorized redirect URI**, then download the client JSON file.
+3. Move the downloaded file out of `Downloads` and save it as `~/.config/bsc-sales/google-oauth-client.json`, outside the repository. The file contains the client secret; keep it private. On macOS, you can set owner-only permissions with `chmod 700 ~/.config/bsc-sales` for the directory and `chmod 600 ~/.config/bsc-sales/google-oauth-client.json` for the file.
+
+### Start or restart the server with Google sign-in
+
+Stop the old server with Ctrl+C. From the repository root, run the following. It uses `jq` (`brew install jq` if needed) to read the credentials from the downloaded JSON without copying secret values into your shell history:
+
+```sh
+(
+  oauth_json="$HOME/.config/bsc-sales/google-oauth-client.json"
+  GOOGLE_CLIENT_ID="$(jq -er '.web.client_id' "$oauth_json")" &&
+  GOOGLE_CLIENT_SECRET="$(jq -er '.web.client_secret' "$oauth_json")" &&
+  export GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET &&
+  go run ./cmd/server -database .local/history.sqlite -access-db .local/access.sqlite
+)
+```
+
+Open [http://localhost:8080](http://localhost:8080), using `localhost` rather than `127.0.0.1` so the callback matches. Approvals persist in `.local/access.sqlite`; you don’t need to reapprove accounts after restarting.
+
+### Approve or revoke a Google account
+
+From the repository root, approve the exact Google sign-in email:
+
+```sh
+go run ./cmd/manage-access -access-db .local/access.sqlite approve teammate@example.com
+```
+
+For a Google Account created with an email that Google does not host, have the teammate try signing in and send the **Google account ID** displayed on the access-denied page through a trusted work channel. Bind the confirmed ID to their approval:
+
+```sh
+go run ./cmd/manage-access -access-db .local/access.sqlite \
+  -google-account-id ACCOUNT_ID approve teammate@example.com
+```
+
+For Gmail and Google Workspace identities, the app binds the approved address to the Google account ID on first sign-in. To revoke an approval and invalidate its sessions:
+
+```sh
+go run ./cmd/manage-access -access-db .local/access.sqlite revoke teammate@example.com
+```
+
+Google sign-in currently gates the entire local app. Approved users can see all reportable sales sources until per-account source permissions are implemented. Use synthetic data when testing access with other people.
 
 ## Reporting filters
 

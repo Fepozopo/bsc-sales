@@ -49,10 +49,11 @@ func pageHeader(title string, sources sourceSelection, section string) headerDat
 	return headerData{Title: title, Sources: sources, Section: section}
 }
 
-// homePage supplies the title and empty report filters for the shared header.
+// homePage supplies the header and current account for the landing page.
 type homePage struct {
-	Title   string
-	Sources sourceFilter
+	Title         string
+	Sources       sourceFilter
+	SignedInEmail string
 }
 
 // invoiceListPage holds invoice results for the explorer or a single salesperson.
@@ -130,7 +131,8 @@ func home(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/invoices?"+r.URL.RawQuery, http.StatusFound)
 		return
 	}
-	render(w, "home.html", homePage{Title: "Home"})
+	email, _ := r.Context().Value(signedInEmailKey{}).(string)
+	render(w, "home.html", homePage{Title: "Home", SignedInEmail: email})
 }
 
 // listInvoices validates the explorer filters and renders the matching invoices.

@@ -38,4 +38,10 @@
     </a>
   </div>
 </section>
+{{if .SignedInEmail}}
+<form method="post" action="/logout">
+  <span class="muted">Signed in as {{.SignedInEmail}}</span>
+  <button type="submit">Sign out</button>
+</form>
+{{end}}
 {{template "footer"}}
