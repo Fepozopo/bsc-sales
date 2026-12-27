@@ -20,6 +20,15 @@ type ImportBatch struct {
 	ConflictingInvoices int64
 }
 
+type InventorySnapshot struct {
+	ID               int64
+	ReportDate       string
+	ImportedAt       string
+	Filename         string
+	ItemCount        int64
+	ProductLineCount int64
+}
+
 type Order struct {
 	OrderID              int64
 	InvoiceNo            string
@@ -80,4 +89,28 @@ type ShipToAddress struct {
 	State     string
 	Zip       string
 	Country   string
+}
+
+type SkuInventory struct {
+	Sku              string
+	ProductLine      string
+	ClassDescription string
+	Status           string
+	Description      string
+	Occasion         string
+	Upc              string
+	Foil             string
+	CardSize         string
+	RoyaltyCode      string
+	Inactive         int64
+	OnHand           int64
+	OnPo             int64
+	OnSalesOrder     int64
+	OnBackorder      int64
+	SoldYtd          int64
+	IssuedYtd        int64
+	SalesYtd         int64
+	SoldPy           int64
+	IssuedPy         int64
+	SalesPy          int64
 }

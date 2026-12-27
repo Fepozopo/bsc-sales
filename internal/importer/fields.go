@@ -156,7 +156,7 @@ func (m mapping) normalize(row []string, date1904 bool, o Options) (normalizedLi
 	var scaled int64
 	for i, scale := range [...]int{o.QuantityScale, o.PriceScale, o.AmountScale} {
 		field := quantity + i
-		scaled, err = scaledInteger(values[field], scale)
+		scaled, err = ParseScaledInteger(values[field], scale)
 		if err != nil {
 			return result, fmt.Errorf("%s: %w", fields[field], err)
 		}
@@ -200,8 +200,9 @@ func invoiceISODate(value string, date1904 bool) (string, error) {
 	return date.Format(time.DateOnly), nil
 }
 
-// scaledInteger parses an exported decimal into an exact int64 without rounding.
-func scaledInteger(value string, scale int) (int64, error) {
+// ParseScaledInteger parses an exported decimal into an exact int64 without rounding.
+// The scale is the number of decimal places stored as part of the integer.
+func ParseScaledInteger(value string, scale int) (int64, error) {
 	negative := strings.HasPrefix(value, "-")
 	if negative || strings.HasPrefix(value, "+") {
 		value = value[1:]

@@ -113,8 +113,7 @@ func (s site) salesTrends(w http.ResponseWriter, r *http.Request, today time.Tim
 	cutoff := time.December
 	day := 31
 	if page.YearToDate {
-		// Work with the local calendar date in UTC so DST cannot move the cutoff.
-		yesterday := time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, time.UTC).AddDate(0, 0, -1)
+		yesterday := previousReportDay(today)
 		cutoff, day = yesterday.Month(), yesterday.Day()
 	}
 	page.Periods[trendComparison].Through = trendCutoff(int(page.Compare), cutoff, day)
@@ -134,6 +133,12 @@ func (s site) salesTrends(w http.ResponseWriter, r *http.Request, today time.Tim
 		return
 	}
 	render(w, "sales-trends.html", page)
+}
+
+// previousReportDay returns yesterday in the caller's reporting calendar.
+// Represent the date in UTC so daylight saving cannot move the cutoff.
+func previousReportDay(today time.Time) time.Time {
+	return time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, time.UTC).AddDate(0, 0, -1)
 }
 
 // selectTrendYears validates the requested years against visible years in descending

@@ -114,6 +114,8 @@ func NewHandler(db *sql.DB) http.Handler {
 	mux.HandleFunc("GET /customers/{customer}", s.customer)
 	mux.HandleFunc("GET /inactive-customers", s.inactiveCustomers)
 	mux.HandleFunc("GET /sales-map", s.salesMap)
+	mux.HandleFunc("GET /hot-sheet", s.hotSheet)
+	mux.HandleFunc("GET /hot-sheet/download", s.downloadHotSheet)
 	mux.HandleFunc("GET /sales-trends", func(w http.ResponseWriter, r *http.Request) {
 		s.salesTrends(w, r, time.Now())
 	})

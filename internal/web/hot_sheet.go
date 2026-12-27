@@ -1,0 +1,156 @@
+package web
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"mime"
+	"net/http"
+	"slices"
+	"strconv"
+	"time"
+
+	"github.com/Fepozopo/bsc-sales/internal/access"
+	"github.com/Fepozopo/bsc-sales/internal/hotsheet"
+	"github.com/Fepozopo/bsc-sales/internal/salesdb"
+)
+
+// hotSheetSources maps each reportable Hot Sheet product line to the account
+// sales-source grant required to download it. NON is intentionally unmapped.
+var hotSheetSources = map[string]string{
+	"2021": "21", "ASC": "ASC", "BJP": "BJP", "BAS": "BSC",
+	"GTG": "GTG", "OAT": "OAT", "SMD": "SM",
+}
+
+// canDownloadHotSheet is the shared deny-by-default check for both the product
+// picker and the download route. URL report filters never grant access.
+func canDownloadHotSheet(scope access.SalesScope, productLine string) bool {
+	source, mapped := hotSheetSources[productLine]
+	return mapped && (scope.All || slices.Contains(scope.Sources, source))
+}
+
+// hotSheetPage describes the snapshot and product lines available to the account.
+type hotSheetPage struct {
+	Header                       headerData
+	HasGrant                     bool
+	SnapshotDate, InvoiceThrough string
+	ProductLines                 []string
+}
+
+// hotSheet renders only product lines in the current snapshot and the current grant.
+func (s site) hotSheet(w http.ResponseWriter, r *http.Request) {
+	page := hotSheetPage{Header: pageHeader(r, "Hot Sheet", "hot-sheet", nil)}
+	scope := reportAccount(r).Scope
+	for line := range hotSheetSources {
+		if canDownloadHotSheet(scope, line) {
+			page.HasGrant = true
+			break
+		}
+	}
+	if !page.HasGrant {
+		render(w, "hot-sheet.html", page)
+		return
+	}
+	ctx := r.Context()
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := s.queries.WithTx(tx)
+	snapshot, err := q.GetInventorySnapshot(ctx)
+	if errors.Is(err, sql.ErrNoRows) {
+		render(w, "hot-sheet.html", page)
+		return
+	}
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	page.SnapshotDate = snapshot.ReportDate
+	page.InvoiceThrough = previousReportDay(time.Now()).Format(time.DateOnly)
+	lines, err := q.ListInventoryProductLines(ctx)
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	for _, line := range lines {
+		if canDownloadHotSheet(scope, line) {
+			page.ProductLines = append(page.ProductLines, line)
+		}
+	}
+	render(w, "hot-sheet.html", page)
+}
+
+// downloadHotSheet rechecks the product-line grant before querying any data,
+// then sends a private attachment from the selected inventory snapshot.
+func (s site) downloadHotSheet(w http.ResponseWriter, r *http.Request) {
+	lines := r.URL.Query()["product_line"]
+	if len(lines) != 1 || !canDownloadHotSheet(reportAccount(r).Scope, lines[0]) {
+		http.NotFound(w, r)
+		return
+	}
+	line := lines[0]
+	input, err := s.hotSheetInput(r.Context(), line, previousReportDay(time.Now()))
+	if errors.Is(err, sql.ErrNoRows) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	workbook, err := hotsheet.Workbook(r.Context(), input)
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	filename := line + "_hotsheet_" + input.AsOf.Format("20060102") + ".xlsx"
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filename}))
+	w.Header().Set("Content-Length", strconv.Itoa(workbook.Len()))
+	if r.Method != http.MethodHead {
+		_, _ = workbook.WriteTo(w)
+	}
+}
+
+// hotSheetInput loads inventory and aggregated demand under
+// one SQLite read snapshot. Release the transaction before formatting the XLSX
+// so a concurrent inventory refresh does not have to retain old WAL pages.
+func (s site) hotSheetInput(ctx context.Context, line string, invoiceThrough time.Time) (hotsheet.Input, error) {
+	input := hotsheet.Input{InvoiceThrough: invoiceThrough}
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return input, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := s.queries.WithTx(tx)
+	snapshot, err := q.GetInventorySnapshot(ctx)
+	if err != nil {
+		return input, err
+	}
+	input.AsOf, err = time.Parse(time.DateOnly, snapshot.ReportDate)
+	if err != nil {
+		return input, err
+	}
+	input.Items, err = q.ListInventoryItems(ctx, line)
+	if err != nil {
+		return input, err
+	}
+	if len(input.Items) == 0 {
+		return input, sql.ErrNoRows
+	}
+	first, before := hotsheet.InvoiceMonths(input.AsOf, invoiceThrough)
+	if first.Before(before) {
+		input.Demand, err = q.ListMonthlyInventoryDemand(ctx, salesdb.ListMonthlyInventoryDemandParams{
+			ProductLine: line, DateFrom: first.Format(time.DateOnly), DateBefore: before.Format(time.DateOnly),
+		})
+		if err != nil {
+			return input, err
+		}
+	}
+	return input, tx.Commit()
+}

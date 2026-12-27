@@ -2,7 +2,9 @@ version: "2"
 sql:
   - engine: sqlite
     schema: db/migrations
-    queries: db/queries.sql
+    queries:
+      - db/queries.sql
+      - db/hot_sheet.sql
     gen:
       go:
         package: salesdb

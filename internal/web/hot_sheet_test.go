@@ -1,0 +1,119 @@
+package web
+
+import (
+	"math"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/Fepozopo/bsc-sales/internal/access"
+	"github.com/xuri/excelize/v2"
+)
+
+// TestHotSheetAccess verifies picker and attachment scope through the signed-in
+// routes, including current-session revocation and demand from other sources.
+func TestHotSheetAccess(t *testing.T) {
+	ctx := t.Context()
+	db := testDB(t)
+	if _, err := db.ExecContext(ctx, `
+		INSERT INTO inventory_snapshot VALUES (1, '2026-04-15', '2026-04-16T00:00:00Z', 'snapshot.xlsx', 3, 3);
+		INSERT INTO sku_inventory VALUES
+		  ('BAS-01', 'BAS', '', 'Carryover', 'BAS card', '', '0012345', '', '', '', 0, 40000,0,0,0,12000,0,1200,123000,0,99900),
+		  ('ASC-01', 'ASC', '', 'Carryover', 'ASC card', '', '', '', '', '', 0, 0,0,0,0,0,0,0,0,0,0),
+		  ('NON-01', 'NON', '', 'Carryover', 'NON card', '', '', '', '', '', 0, 0,0,0,0,0,0,0,0,0,0);
+		INSERT INTO orders (invoice_no, erp_invoice_type, invoice_date, customer_no, bill_to_name,
+			salesperson_no, ship_to_address_id, ship_to_name, sales_source, effective_sales_source)
+		  VALUES ('TEST-IN', 'IN', '2026-01-02', '00042', 'Private company name', '007', 1, 'Private ship-to', 'ASC', 'ASC'),
+		         ('TEST-CM', 'CM', '2026-01-03', '00042', 'Private company name', '007', 1, 'Private ship-to', 'ASC', 'ASC'),
+		         ('TEST-LATE', 'IN', '2026-04-01', '00042', 'Private company name', '007', 1, 'Private ship-to', 'ASC', 'ASC');
+		INSERT INTO order_sales_sources
+		  SELECT order_id, 'ASC' FROM orders WHERE invoice_no LIKE 'TEST-%';
+		INSERT INTO order_lines (order_id, item_code, item_code_desc, quantity_shipped, unit_price, extension_amount)
+		  SELECT order_id, 'bas-01', 'Kit component', CASE erp_invoice_type WHEN 'CM' THEN -10000 ELSE 40000 END, 0, 0
+		  FROM orders WHERE invoice_no LIKE 'TEST-%';
+	`); err != nil {
+		t.Fatal(err)
+	}
+	store, err := access.Open(ctx, filepath.Join(t.TempDir(), "access.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	const email = "operator@example.com"
+	if err := store.SetApproval(ctx, email, email, true); err != nil {
+		t.Fatal(err)
+	}
+	token, err := store.CreateSession(ctx, email, email, false, time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant := func(scope access.SalesScope) {
+		t.Helper()
+		if err := store.SetSalesScope(ctx, email, scope); err != nil {
+			t.Fatal(err)
+		}
+	}
+	handler := (googleSignIn{store: store}).routes(NewHandler(db))
+	get := func(path string, signedIn bool, status int) *httptest.ResponseRecorder {
+		t.Helper()
+		request := httptest.NewRequest(http.MethodGet, path, nil)
+		if signedIn {
+			request.AddCookie(&http.Cookie{Name: sessionCookie, Value: token})
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, request)
+		if w.Code != status {
+			t.Fatalf("%s: status %d; want %d", path, w.Code, status)
+		}
+		return w
+	}
+	const download = "/hot-sheet/download?product_line="
+	get(download+"BAS", false, http.StatusSeeOther)
+	get(download+"BAS", true, http.StatusNotFound)
+	grant(access.SalesScope{Sources: []string{"", "BAS", "NON"}})
+	get(download+"BAS", true, http.StatusNotFound)
+	grant(access.SalesScope{Sources: []string{"BSC"}})
+	body := get("/hot-sheet?source=ASC", true, http.StatusOK).Body.String()
+	requireText(t, body, "2026-04-15", "Invoice history assumed through:", `<option value="BAS">`)
+	excludeText(t, body, `<option value="ASC">`, `<option value="NON">`)
+	get(download+"ASC&source=ASC", true, http.StatusNotFound)
+	get(download+"BAS&product_line=ASC", true, http.StatusNotFound)
+	get(download, true, http.StatusNotFound)
+	get("/invoices/TEST-IN/IN", true, http.StatusNotFound)
+	res := get(download+"BAS", true, http.StatusOK)
+	requireText(t, res.Header().Get("Content-Disposition"), "BAS_hotsheet_20260415.xlsx")
+	if res.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal("download is cacheable")
+	}
+	book, err := excelize.OpenReader(res.Body, excelize.Options{RawCellValue: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = book.Close() }()
+	for _, cell := range []struct{ sheet, address, want string }{
+		{"All Products", "A2", "BAS-01"},
+		{"All Products", "A3", ""},
+		{"All Products", "M2", "0012345"},
+		{"All Products", "Q2", "12"},
+		{"MTO", "L2", "3"},
+	} {
+		if got, err := book.GetCellValue(cell.sheet, cell.address); err != nil || got != cell.want {
+			t.Fatalf("%s %s = %q, %v; want %q", cell.sheet, cell.address, got, err, cell.want)
+		}
+	}
+	// 40 units in January, February and March zeroes, and a 40/3 fallback
+	// for each of the nine missing calendar months. The credit did not ship.
+	value, err := book.GetCellValue("MTO", "F2")
+	demand, parseErr := strconv.ParseFloat(value, 64)
+	if err != nil || parseErr != nil || math.Abs(demand-160) > 1e-9 {
+		t.Fatalf("12-month demand = %q, %v; want 160", value, err)
+	}
+	grant(access.SalesScope{All: true})
+	get(download+"NON", true, http.StatusNotFound)
+	get(download+"ASC", true, http.StatusOK)
+	grant(access.SalesScope{})
+	get(download+"BAS", true, http.StatusNotFound)
+}

@@ -101,7 +101,7 @@ go install github.com/pressly/goose/v3/cmd/goose@v3.30.2
 export PATH="$(go env GOPATH)/bin:$PATH"
 ```
 
-The reporting tests load `internal/web/testdata/seed.sql` into disposable SQLite databases. Generated sqlc code is checked in. After changing `db/migrations/` or `db/queries.sql`, regenerate it from the repository root:
+The reporting tests load `internal/web/testdata/seed.sql` into disposable SQLite databases. Generated sqlc code is checked in. After changing a migration or query under `db/`, regenerate it from the repository root:
 
 ```sh
 go install github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1
@@ -144,6 +144,21 @@ The command prints the preview and waits for the exact word `commit`. It reuses 
 The importer preserves the original source and stores the effective source separately. `order_sales_sources` contains the reporting scopes for each document: `''` represents **(Blank)**, and no row means the document is held for review. For verified cross-source pairs, both source codes have access to both documents. Reporting checks this relation with `EXISTS` so documents count once.
 
 Use `-database` without `-commit` to compare read-only. A database target uses the schema's fixed 3/6/2 scales and cannot be combined with `-baseline`.
+
+## Refresh the Hot Sheet
+
+Apply the Goose migrations to the private reporting database, then preview and commit the full Sage **Item Listing With Sales History** workbook:
+
+```sh
+go run ./cmd/import-inventory -database /path/to/private/history.sqlite IM_ItemListingWithSalesHist.xlsx
+go run ./cmd/import-inventory -database /path/to/private/history.sqlite -commit IM_ItemListingWithSalesHist.xlsx
+```
+
+The preview shows the Sage I/M date, SKU counts by product line, and additions/removals. Type `commit` to publish the validated full snapshot. An older report cannot replace a newer one. The web server reads the snapshot without write access.
+
+Open **Hot Sheet** to download one assigned product line. Grants are `21 → 2021`, `ASC → ASC`, `BJP → BJP`, `BSC → BAS`, `GTG → GTG`, `OAT → OAT`, and `SM → SMD`. An all-sources grant includes all seven lines.
+
+Like **Sales Trends**, the Hot Sheet assumes invoice imports are current through yesterday in the reporting timezone. MTO uses complete months from January 2021 through the earlier of that cutoff and the inventory snapshot date. If a daily import is missed, the forecast may treat missing shipments as zero. MTO uses shipped units from `IN` invoices across the warehouse, including kit components; credit memos, debit memos, and adjustments do not supply shipment demand. **Proposed PO Units** is an Excel what-if input.
 
 ## Import salesperson names
 

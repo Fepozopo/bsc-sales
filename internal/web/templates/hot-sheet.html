@@ -1,0 +1,24 @@
+{{template "header" .Header}}
+<h1>Hot Sheet</h1>
+{{if not .HasGrant}}
+<p>No Hot Sheet product lines are assigned to your account.</p>
+{{else if not .SnapshotDate}}
+<p>No inventory snapshot has been imported yet.</p>
+{{else}}
+<p>Inventory snapshot: <strong>{{.SnapshotDate}}</strong> · Invoice history assumed through: <strong>{{.InvoiceThrough}}</strong></p>
+{{if .ProductLines}}
+<form method="get" action="/hot-sheet/download">
+  <label for="hot-sheet-line">Product line</label>
+  <div class="field-action">
+    <select id="hot-sheet-line" name="product_line" required>
+      {{range .ProductLines}}<option value="{{.}}">{{.}}</option>{{end}}
+    </select>
+    <button type="submit">Download Excel</button>
+  </div>
+</form>
+<p class="muted">Stockout forecasts use warehouse demand for the selected product line and only months completed by the inventory snapshot date and the invoice cutoff.</p>
+{{else}}
+<p>The current snapshot contains none of your assigned product lines.</p>
+{{end}}
+{{end}}
+{{template "footer"}}
