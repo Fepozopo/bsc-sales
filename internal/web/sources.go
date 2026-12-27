@@ -80,7 +80,7 @@ type sourceFilter struct {
 func (s site) reportSources(w http.ResponseWriter, r *http.Request) (sourceFilter, bool) {
 	options, err := s.queries.ListSalesSources(r.Context(), salesSourcesParam(r, nil))
 	if err != nil {
-		serverError(w, err)
+		serverError(w, "list_sales_sources", err)
 		return sourceFilter{}, false
 	}
 	return sourceFilter{Options: options, Selected: r.URL.Query()["source"]}, true

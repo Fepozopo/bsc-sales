@@ -7,7 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -22,7 +22,10 @@ import (
 	_ "modernc.org/sqlite" // Register the pure-Go SQLite driver with database/sql.
 )
 
-const localAddress = "127.0.0.1:8080"
+const (
+	localAddress = "127.0.0.1:8080"
+	slowRequest  = time.Second
+)
 
 // main reads the required database flag and serves until interrupted.
 func main() {
@@ -37,14 +40,16 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := run(ctx, *database, *accessDB); err != nil {
-		log.Fatal(err)
+	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
+	if err := run(ctx, *database, *accessDB, logger); err != nil {
+		logger.Error("server_failed", "error", err)
+		os.Exit(1)
 	}
 }
 
-// run serves read-only reports on loopback until ctx is canceled. An empty
-// accessDB is only supplied for explicit local preview mode.
-func run(ctx context.Context, database, accessDB string) (err error) {
+// run serves read-only reports on loopback until ctx is canceled and writes
+// operational events to logger. An empty accessDB selects local preview mode.
+func run(ctx context.Context, database, accessDB string, logger *slog.Logger) (err error) {
 	db, err := openDatabase(ctx, database)
 	if err != nil {
 		return err
@@ -83,9 +88,13 @@ func run(ctx context.Context, database, accessDB string) (err error) {
 	if err != nil {
 		return err
 	}
-	server := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	server := &http.Server{
+		Handler:           web.WithRequestLogging(mux, logger, slowRequest),
+		ReadHeaderTimeout: 5 * time.Second,
+		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelError),
+	}
 	stopped := make(chan error, 1)
-	log.Printf("BSC Sales Explorer: %s", startURL)
+	logger.Info("server_started", "url", startURL)
 	go func() {
 		stopped <- server.Serve(listener)
 	}()
@@ -98,6 +107,7 @@ func run(ctx context.Context, database, accessDB string) (err error) {
 		if err := server.Shutdown(shutdown); err != nil {
 			return errors.Join(err, server.Close())
 		}
+		logger.Info("server_stopped")
 		return nil
 	}
 }

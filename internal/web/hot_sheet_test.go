@@ -1,6 +1,8 @@
 package web
 
 import (
+	"bytes"
+	"log/slog"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -14,7 +16,8 @@ import (
 )
 
 // TestHotSheetAccess verifies the picker, download feedback wiring, and attachment
-// scope through the signed-in routes, including revocation and cross-source demand.
+// scope through the signed-in routes, including revocation and cross-source
+// demand. A successful download also produces a safe operational log.
 func TestHotSheetAccess(t *testing.T) {
 	ctx := t.Context()
 	db := testDB(t)
@@ -56,9 +59,12 @@ func TestHotSheetAccess(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	handler := (googleSignIn{store: store}).routes(NewHandler(db))
+	var logs bytes.Buffer
+	handler := WithRequestLogging((googleSignIn{store: store}).routes(NewHandler(db)),
+		slog.New(slog.NewJSONHandler(&logs, nil)), time.Hour)
 	get := func(path string, signedIn bool, status int) *httptest.ResponseRecorder {
 		t.Helper()
+		logs.Reset()
 		request := httptest.NewRequest(http.MethodGet, path, nil)
 		if signedIn {
 			request.AddCookie(&http.Cookie{Name: sessionCookie, Value: token})
@@ -86,6 +92,8 @@ func TestHotSheetAccess(t *testing.T) {
 	get(download, true, http.StatusNotFound)
 	get("/invoices/TEST-IN/IN", true, http.StatusNotFound)
 	res := get(download+"BAS", true, http.StatusOK)
+	verifyRequestEvent(t, &logs, res, "GET /hot-sheet/download", "INFO")
+	excludeText(t, logs.String(), email, token, "product_line", "BAS_hotsheet")
 	requireText(t, res.Header().Get("Content-Disposition"), "BAS_hotsheet_20260415.xlsx")
 	if res.Header().Get("Cache-Control") != "no-store" {
 		t.Fatal("download is cacheable")

@@ -15,6 +15,8 @@ import (
 	"github.com/Fepozopo/bsc-sales/internal/salesdb"
 )
 
+const hotSheetDownloadRoute = "GET /hot-sheet/download"
+
 // hotSheetSources maps each reportable Hot Sheet product line to the account
 // sales-source grant required to download it. NON is intentionally unmapped.
 var hotSheetSources = map[string]string{
@@ -54,7 +56,7 @@ func (s site) hotSheet(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		serverError(w, err)
+		serverError(w, "begin_hot_sheet_read", err)
 		return
 	}
 	defer func() { _ = tx.Rollback() }()
@@ -65,14 +67,14 @@ func (s site) hotSheet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		serverError(w, err)
+		serverError(w, "get_inventory_snapshot", err)
 		return
 	}
 	page.SnapshotDate = snapshot.ReportDate
 	page.InvoiceThrough = previousReportDay(time.Now()).Format(time.DateOnly)
 	lines, err := q.ListInventoryProductLines(ctx)
 	if err != nil {
-		serverError(w, err)
+		serverError(w, "list_inventory_product_lines", err)
 		return
 	}
 	for _, line := range lines {
@@ -98,12 +100,12 @@ func (s site) downloadHotSheet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		serverError(w, err)
+		serverError(w, "load_hot_sheet_input", err)
 		return
 	}
 	workbook, err := hotsheet.Workbook(r.Context(), input)
 	if err != nil {
-		serverError(w, err)
+		serverError(w, "build_hot_sheet_workbook", err)
 		return
 	}
 	filename := line + "_hotsheet_" + input.AsOf.Format("20060102") + ".xlsx"

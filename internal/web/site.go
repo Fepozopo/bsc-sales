@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
-	"log"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -115,7 +114,7 @@ func NewHandler(db *sql.DB) http.Handler {
 	mux.HandleFunc("GET /inactive-customers", s.inactiveCustomers)
 	mux.HandleFunc("GET /sales-map", s.salesMap)
 	mux.HandleFunc("GET /hot-sheet", s.hotSheet)
-	mux.HandleFunc("GET /hot-sheet/download", s.downloadHotSheet)
+	mux.HandleFunc(hotSheetDownloadRoute, s.downloadHotSheet)
 	mux.HandleFunc("GET /hot-sheet.js", func(w http.ResponseWriter, r *http.Request) {
 		http.ServeFileFS(w, r, assets, "hot-sheet.js")
 	})
@@ -137,8 +136,17 @@ func NewPreviewHandler(db *sql.DB) http.Handler {
 	reports := NewHandler(db)
 	preview := access.Account{Scope: access.SalesScope{All: true}}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		reports.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), reportAccountKey{}, preview)))
+		serveAccountReports(w, r, reports, preview)
 	})
+}
+
+// serveAccountReports passes the grant to the report mux and copies its matched
+// pattern back to the original request for the outer request logger.
+func serveAccountReports(w http.ResponseWriter, r *http.Request, reports http.Handler, account access.Account) {
+	reportRequest := r.WithContext(context.WithValue(r.Context(), reportAccountKey{}, account))
+	reportRequest.Pattern = ""
+	defer func() { r.Pattern = reportRequest.Pattern }()
+	reports.ServeHTTP(w, reportRequest)
 }
 
 // home renders the landing page and redirects bookmarked invoice queries to the explorer.
@@ -195,7 +203,7 @@ func (s site) salesperson(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		serverError(w, err)
+		serverError(w, "get_salesperson", err)
 		return
 	}
 	dates, err := parseDateRange(r.URL.Query())
@@ -229,7 +237,7 @@ func (s site) showInvoices(w http.ResponseWriter, r *http.Request, title string,
 	page.Filters.PageOffset = offset
 	invoices, err := s.queries.ListInvoices(r.Context(), page.Filters)
 	if err != nil {
-		serverError(w, err)
+		serverError(w, "list_invoices", err)
 		return
 	}
 	page.Invoices = invoices
@@ -272,7 +280,7 @@ func (s site) inactiveCustomers(w http.ResponseWriter, r *http.Request) {
 		PageSize: reportPageSize, PageOffset: offset,
 	})
 	if err != nil {
-		serverError(w, err)
+		serverError(w, "list_inactive_customers", err)
 		return
 	}
 	var pager reportPage
@@ -299,12 +307,12 @@ func (s site) invoice(w http.ResponseWriter, r *http.Request) {
 	// Read the header and lines against the same reporting scopes during an import.
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		serverError(w, err)
+		serverError(w, "begin_invoice_read", err)
 		return
 	}
 	defer func() {
 		if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
-			log.Printf("close invoice read transaction: %v", err)
+			recordRequestError(w, "rollback_invoice_read", err)
 		}
 	}()
 	queries := s.queries.WithTx(tx)
@@ -312,7 +320,7 @@ func (s site) invoice(w http.ResponseWriter, r *http.Request) {
 		InvoiceNo: number, ErpInvoiceType: r.PathValue("type"), SalesSources: allowedSources,
 	})
 	if err != nil {
-		serverError(w, err)
+		serverError(w, "find_invoice_documents", err)
 		return
 	}
 	switch len(documents) {
@@ -329,11 +337,11 @@ func (s site) invoice(w http.ResponseWriter, r *http.Request) {
 		OrderID: invoice.OrderID, SalesSources: allowedSources,
 	})
 	if err != nil {
-		serverError(w, err)
+		serverError(w, "list_invoice_lines", err)
 		return
 	}
 	if err := tx.Commit(); err != nil {
-		serverError(w, err)
+		serverError(w, "commit_invoice_read", err)
 		return
 	}
 	render(w, "invoice.html", invoicePage{
@@ -382,12 +390,12 @@ func (s site) customer(w http.ResponseWriter, r *http.Request) {
 	// Read identity, match addresses, and load both histories from one import snapshot.
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		serverError(w, err)
+		serverError(w, "begin_customer_read", err)
 		return
 	}
 	defer func() {
 		if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
-			log.Printf("close customer history read transaction: %v", err)
+			recordRequestError(w, "rollback_customer_read", err)
 		}
 	}()
 	queries := s.queries.WithTx(tx)
@@ -399,7 +407,7 @@ func (s site) customer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		serverError(w, err)
+		serverError(w, "get_customer", err)
 		return
 	}
 	var active salesdb.GetCustomerAddressRow
@@ -413,7 +421,7 @@ func (s site) customer(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err != nil {
-			serverError(w, err)
+			serverError(w, "get_customer_address", err)
 			return
 		}
 		matchingIDs = []int64{addressID}
@@ -422,7 +430,7 @@ func (s site) customer(w http.ResponseWriter, r *http.Request) {
 			CustomerNo: customerNo, AddressSearch: addressSearch, SalesSources: allowedSources,
 		})
 		if err != nil {
-			serverError(w, err)
+			serverError(w, "search_customer_addresses", err)
 			return
 		}
 	}
@@ -440,7 +448,7 @@ func (s site) customer(w http.ResponseWriter, r *http.Request) {
 		SalesSources: allowedSources,
 	})
 	if err != nil {
-		serverError(w, err)
+		serverError(w, "get_customer_history_summary", err)
 		return
 	}
 	invoicePageMissing := invoiceOffset > 0 && invoiceOffset >= summary.InvoiceCount
@@ -461,7 +469,7 @@ func (s site) customer(w http.ResponseWriter, r *http.Request) {
 		SalesSources: allowedSources, PageSize: reportPageSize, PageOffset: invoiceOffset,
 	})
 	if err != nil {
-		serverError(w, err)
+		serverError(w, "list_customer_invoices", err)
 		return
 	}
 	items, err := queries.ListCustomerItems(ctx, salesdb.ListCustomerItemsParams{
@@ -469,11 +477,11 @@ func (s site) customer(w http.ResponseWriter, r *http.Request) {
 		SalesSources: allowedSources, PageSize: reportPageSize, PageOffset: itemOffset,
 	})
 	if err != nil {
-		serverError(w, err)
+		serverError(w, "list_customer_items", err)
 		return
 	}
 	if err := tx.Commit(); err != nil {
-		serverError(w, err)
+		serverError(w, "commit_customer_read", err)
 		return
 	}
 	filterValues := url.Values{"source": sources.Selected}
@@ -507,24 +515,21 @@ func (s site) customer(w http.ResponseWriter, r *http.Request) {
 }
 
 // render buffers the named template with its data so template errors can return
-// a clean HTTP 500. It logs write errors after handing the response to HTTP.
+// a clean HTTP 500. The request logger observes errors writing the buffered body.
 func render(w http.ResponseWriter, name string, data any) {
 	var body bytes.Buffer
 	if err := templates.ExecuteTemplate(&body, name, data); err != nil {
-		serverError(w, err)
+		serverError(w, "render_"+name, err)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	if _, err := body.WriteTo(w); err != nil {
-		// The client may already have received part of the page.
-		log.Printf("write report template %s: %v", name, err)
-	}
+	_, _ = body.WriteTo(w)
 }
 
-// serverError logs internal errors and serves a short, generic response.
-func serverError(w http.ResponseWriter, err error) {
-	log.Printf("serve report: %v", err)
+// serverError records a failed operation and serves a generic response.
+func serverError(w http.ResponseWriter, operation string, err error) {
+	recordRequestError(w, operation, err)
 	http.Error(w, "Unable to load this page.", http.StatusInternalServerError)
 }
 

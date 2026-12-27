@@ -73,11 +73,10 @@ func (a googleSignIn) routes(reports http.Handler) http.Handler {
 			account, err := a.store.SessionAccount(r.Context(), cookie.Value)
 			switch {
 			case err == nil:
-				ctx := context.WithValue(r.Context(), reportAccountKey{}, account)
-				reports.ServeHTTP(w, r.WithContext(ctx))
+				serveAccountReports(w, r, reports, account)
 				return
 			case !errors.Is(err, sql.ErrNoRows):
-				serverError(w, err)
+				serverError(w, "get_session_account", err)
 				return
 			}
 		}
@@ -106,7 +105,7 @@ func (a googleSignIn) start(w http.ResponseWriter, r *http.Request) {
 	attempt := access.Attempt{State: rand.Text(), Nonce: rand.Text(), Verifier: oauth2.GenerateVerifier()}
 	token, err := a.store.StartAttempt(r.Context(), attempt, time.Now().Add(attemptTimeout))
 	if err != nil {
-		serverError(w, err)
+		serverError(w, "start_sign_in_attempt", err)
 		return
 	}
 	authCookie(w, flowCookie, token, int(attemptTimeout.Seconds()))
@@ -121,20 +120,23 @@ func (a googleSignIn) callback(w http.ResponseWriter, r *http.Request) {
 	cookie, err := r.Cookie(flowCookie)
 	query := r.URL.Query()
 	if err != nil || query.Get("state") == "" {
+		recordSignInFailure(w, "missing_attempt")
 		http.Error(w, "Sign-in did not complete. Start again at /login.", http.StatusBadRequest)
 		return
 	}
 	attempt, err := a.store.TakeAttempt(r.Context(), cookie.Value, query.Get("state"))
 	if errors.Is(err, sql.ErrNoRows) {
+		recordSignInFailure(w, "expired_or_mismatched_attempt")
 		http.Error(w, "Sign-in expired or did not match this browser. Start again at /login.", http.StatusBadRequest)
 		return
 	}
 	if err != nil {
-		serverError(w, err)
+		serverError(w, "consume_sign_in_attempt", err)
 		return
 	}
 	authCookie(w, flowCookie, "", -1)
 	if query.Get("error") != "" || query.Get("code") == "" {
+		recordSignInFailure(w, "authorization_not_completed")
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return
 	}
@@ -144,12 +146,14 @@ func (a googleSignIn) callback(w http.ResponseWriter, r *http.Request) {
 	// Exchange sends the code and its original PKCE verifier to Google's token endpoint.
 	token, err := a.oauth.Exchange(ctx, query.Get("code"), oauth2.VerifierOption(attempt.Verifier))
 	if err != nil {
+		recordSignInFailure(w, "token_exchange_failed")
 		http.Error(w, "Google sign-in could not be completed. Start again at /login.", http.StatusBadGateway)
 		return
 	}
 	raw, _ := token.Extra("id_token").(string)
 	identity, err := a.verifier.Verify(ctx, raw)
 	if err != nil || identity.Nonce != attempt.Nonce || identity.Subject == "" {
+		recordSignInFailure(w, "invalid_identity_token")
 		http.Error(w, "Google sign-in could not be verified.", http.StatusUnauthorized)
 		return
 	}
@@ -161,6 +165,7 @@ func (a googleSignIn) callback(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := identity.Claims(&claims); err != nil || !claims.EmailVerified || claims.Email == "" ||
 		((len(identity.Audience) > 1 || claims.Party != "") && claims.Party != a.oauth.ClientID) {
+		recordSignInFailure(w, "invalid_identity_claims")
 		http.Error(w, "Google sign-in could not be verified.", http.StatusUnauthorized)
 		return
 	}
@@ -169,11 +174,12 @@ func (a googleSignIn) callback(w http.ResponseWriter, r *http.Request) {
 	authoritativeEmail := claims.HostedDomain != "" || strings.HasSuffix(strings.ToLower(claims.Email), "@gmail.com")
 	session, err := a.store.CreateSession(r.Context(), claims.Email, identity.Subject, authoritativeEmail, time.Now().Add(sessionTimeout))
 	if errors.Is(err, sql.ErrNoRows) {
+		recordSignInFailure(w, "account_not_approved")
 		http.Error(w, "This Google account has not been approved. Contact the Sales Explorer operator or try another account at /login.\n\nGoogle account ID: "+identity.Subject, http.StatusForbidden)
 		return
 	}
 	if err != nil {
-		serverError(w, err)
+		serverError(w, "create_session", err)
 		return
 	}
 	authCookie(w, sessionCookie, session, int(sessionTimeout.Seconds()))
@@ -184,7 +190,7 @@ func (a googleSignIn) callback(w http.ResponseWriter, r *http.Request) {
 func (a googleSignIn) logout(w http.ResponseWriter, r *http.Request) {
 	if cookie, err := r.Cookie(sessionCookie); err == nil {
 		if err := a.store.EndSession(r.Context(), cookie.Value); err != nil {
-			serverError(w, err)
+			serverError(w, "end_session", err)
 			return
 		}
 	}

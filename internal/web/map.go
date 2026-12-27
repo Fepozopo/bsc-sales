@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"math"
 	"net/http"
 	"net/url"
@@ -143,12 +142,12 @@ func (s site) salesMap(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		serverError(w, err)
+		serverError(w, "begin_map_read", err)
 		return
 	}
 	defer func() {
 		if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
-			log.Printf("close map read transaction: %v", err)
+			recordRequestError(w, "rollback_map_read", err)
 		}
 	}()
 	queries := s.queries.WithTx(tx)
@@ -157,7 +156,7 @@ func (s site) salesMap(w http.ResponseWriter, r *http.Request) {
 		SalesSources: allowedSources,
 	})
 	if err != nil {
-		serverError(w, err)
+		serverError(w, "list_map_locations", err)
 		return
 	}
 	states, addressIDs := page.summarize(locations)
@@ -180,12 +179,12 @@ func (s site) salesMap(w http.ResponseWriter, r *http.Request) {
 			PageSize: reportPageSize, PageOffset: offset,
 		})
 		if err != nil {
-			serverError(w, err)
+			serverError(w, "list_map_invoices", err)
 			return
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		serverError(w, err)
+		serverError(w, "commit_map_read", err)
 		return
 	}
 	if page.ZIP.ZIP == "" {

@@ -73,6 +73,12 @@ go run ./cmd/manage-access -access-db .local/access.sqlite \
 - **Sales map** starts with a state overview shaded by mapped invoice count. A state shows 50 ZIPs at a time, ranked by invoice count, and a ZIP shows 50 invoices at a time. Paging the ZIP list or invoice list does not change the geographic totals. National totals still include invoices that cannot be mapped.
 - **Sales Trends** compares two visible years with a chart and exact monthly net sales, including credits and adjustments. Comparisons involving the current year end yesterday in the server’s local timezone and use the equivalent cutoff in the other year. The URL retains both years and any selected sales sources.
 
+## Server logs
+
+The server writes structured JSON to stderr. It records startup and shutdown, server errors, unsuccessful Google sign-ins, Hot Sheet download outcomes, and requests that take at least one second. Request events include the matched route pattern, elapsed milliseconds, HTTP status when available, and the request ID also returned in `X-Request-ID`. Ordinary fast page views aren’t logged.
+
+Request logs omit raw URLs, query strings, account and sales record identifiers, cookie values, and OAuth codes and tokens. If a reverse proxy is added for the pilot, configure its logs separately to omit those details and let the host capture and rotate the server’s stderr.
+
 ## Map data
 
 The map runs locally without any external browser requests. State outlines come from [U.S. Atlas v3.0.1](https://github.com/topojson/us-atlas/tree/v3.0.1), which redistributes 2017 Census cartographic boundaries. The [license](internal/web/mapdata/LICENSE-us-atlas) is included. ZIP points come from the local [DataHub ZCTA snapshot](reference/geography/zcta.csv), version `2026.0.0`, derived from the U.S. Census Bureau's public-domain 2026 Gazetteer and 2020 ZCTA-to-county relationship file. Each point represents an approximate ZIP area, and the map only plots a historical U.S. ship-to with a matching state and ZIP5.
@@ -94,7 +100,9 @@ To regenerate the checked-in SVG paths and points from the same sources, run thi
 
 ```sh
 go test ./...
+go test -race ./...
 go vet ./...
+golangci-lint run ./...
 ```
 
 Install the [Goose CLI](https://pressly.github.io/goose/) for tests and database migrations:

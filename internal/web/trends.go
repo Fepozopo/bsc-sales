@@ -68,7 +68,7 @@ func (s site) salesTrends(w http.ResponseWriter, r *http.Request, today time.Tim
 	}
 	years, err := s.queries.ListSalesYears(r.Context(), salesSourcesParam(r, nil))
 	if err != nil {
-		serverError(w, err)
+		serverError(w, "list_sales_years", err)
 		return
 	}
 	page := trendsPage{
@@ -129,7 +129,7 @@ func (s site) salesTrends(w http.ResponseWriter, r *http.Request, today time.Tim
 		err = page.setMonthlySales(rows)
 	}
 	if err != nil {
-		serverError(w, err)
+		serverError(w, "build_monthly_sales", err)
 		return
 	}
 	render(w, "sales-trends.html", page)
