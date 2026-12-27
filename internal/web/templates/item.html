@@ -1,0 +1,37 @@
+{{template "header" .Header}}
+<p class="back"><a href="{{.InvoicesURL}}">← Invoices for this item</a></p>
+<h1>Item {{.SKU}}</h1>
+{{if .Description}}<p>{{.Description}}</p>{{end}}
+
+{{with .Inventory}}
+<section aria-labelledby="item-details">
+  <h2 id="item-details">Item details</h2>
+  <dl class="panel metadata">
+    <div><dt>Product line</dt><dd>{{.ProductLine}}</dd></div>
+    {{if .ClassDescription}}<div><dt>Class description</dt><dd>{{.ClassDescription}}</dd></div>{{end}}
+    {{if .Upc}}<div><dt>UPC</dt><dd>{{.Upc}}</dd></div>{{end}}
+    {{if .CardSize}}<div><dt>Card size</dt><dd>{{.CardSize}}</dd></div>{{end}}
+    {{if .Occasion}}<div><dt>Occasion</dt><dd>{{.Occasion}}</dd></div>{{end}}
+    {{if .Foil}}<div><dt>Foil</dt><dd>{{.Foil}}</dd></div>{{end}}
+    {{if .RoyaltyCode}}<div><dt>Royalty code</dt><dd>{{.RoyaltyCode}}</dd></div>{{end}}
+    {{if .Status}}<div><dt>Status</dt><dd>{{.Status}}</dd></div>{{end}}
+    {{if .Inactive}}<div><dt>Inactive</dt><dd>Yes</dd></div>{{end}}
+  </dl>
+</section>
+{{end}}
+
+<section aria-labelledby="item-inventory">
+  <h2 id="item-inventory">Inventory</h2>
+  {{with .Inventory}}
+  <p class="muted">Snapshot as of <time datetime="{{.ReportDate}}">{{.ReportDate}}</time></p>
+  <dl class="panel metadata">
+    <div><dt>On hand</dt><dd>{{quantity .OnHand}}</dd></div>
+    <div><dt>On purchase orders</dt><dd>{{quantity .OnPo}}</dd></div>
+    <div><dt>On sales orders</dt><dd>{{quantity .OnSalesOrder}}</dd></div>
+    <div><dt>On backorder</dt><dd>{{quantity .OnBackorder}}</dd></div>
+  </dl>
+  {{else}}
+  <p class="panel">Inventory details are unavailable for this item.</p>
+  {{end}}
+</section>
+{{template "footer"}}

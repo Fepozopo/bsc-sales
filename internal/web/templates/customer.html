@@ -9,11 +9,15 @@
     <input type="search" name="address_q" value="{{.AddressSearch}}" placeholder="Any part of a ship-to name, street, city, or ZIP">
   </label>
   {{template "date-fields" .Dates}}
+  <label class="wide">Item code (SKU)
+    <input type="search" name="sku" value="{{.SKU}}" placeholder="e.g. PAD-01">
+  </label>
   {{template "source-fields" .Sources}}
   <div class="form-actions wide">
     <button type="submit">Apply filters</button>
     <a href="{{.ClearDatesURL}}">Clear dates</a>
     {{if or .AddressSearch .ActiveAddress.AddressID}}<a href="{{.AllAddressesURL}}">Clear ship-to</a>{{end}}
+    {{if .SKU}}<a href="{{.ClearSKUURL}}">Clear item code</a>{{end}}
   </div>
   <p class="filter-note muted wide"><strong>Showing:</strong>
     {{if .AddressSearch}}Ship-to addresses matching “{{.AddressSearch}}”
@@ -26,14 +30,14 @@
 <h2 id="invoice-history">Invoice history</h2>
 <div class="summary">
   <p>Latest invoice <strong>{{with .Summary.LatestInvoice}}<time datetime="{{.}}">{{.}}</time>{{else}}—{{end}}</strong></p>
-  <p>Total sales <strong>{{money .Summary.SalesTotal}}</strong></p>
+  <p>{{if .SKU}}Matching item sales{{else}}Total sales{{end}} <strong>{{money .Summary.SalesTotal}}</strong></p>
 </div>
 {{if .Invoices}}
 {{template "pagination" .InvoicePager}}
 <div class="table-frame" tabindex="0" role="region" aria-label="Customer invoice history">
   <table>
     <thead>
-      <tr><th scope="col">Invoice date</th><th scope="col">Invoice no.</th><th scope="col">Ship to</th><th scope="col" class="number">Invoice total</th></tr>
+      <tr><th scope="col">Invoice date</th><th scope="col">Invoice no.</th><th scope="col">Ship to</th><th scope="col" class="number">{{if .SKU}}Matching item sales{{else}}Invoice total{{end}}</th></tr>
     </thead>
     <tbody>
       {{range .Invoices}}
@@ -41,7 +45,7 @@
         <td class="nowrap"><time datetime="{{.InvoiceDate}}">{{.InvoiceDate}}</time></td>
         <td><a href="{{$.Sources.Selected.InvoiceURL .InvoiceNo .ErpInvoiceType}}">{{.InvoiceNo}}</a>{{if .ErpInvoiceType}} <small>{{.ErpInvoiceType}}</small>{{end}}</td>
         <td>{{.ShipToName}}<br><small>{{template "address" .}}</small></td>
-        <td class="number">{{money .InvoiceTotal}}</td>
+        <td class="number">{{money .SalesAmount}}</td>
       </tr>
       {{end}}
     </tbody>
@@ -69,7 +73,8 @@
       {{range .Items}}
       <tr>
         <td class="nowrap"><time datetime="{{.InvoiceDate}}">{{.InvoiceDate}}</time></td>
-        <td>{{.ItemCode}}</td><td>{{.ItemCodeDesc}}</td><td class="number">{{quantity .QuantityShipped}}</td>
+        <td>{{if .ItemCode}}<a href="{{$.Sources.Selected.ItemURL .ItemCode}}">{{.ItemCode}}</a>{{end}}</td>
+        <td>{{.ItemCodeDesc}}</td><td class="number">{{quantity .QuantityShipped}}</td>
         <td><a href="{{$.Sources.Selected.InvoiceURL .InvoiceNo .ErpInvoiceType}}">{{.InvoiceNo}}</a>{{if .ErpInvoiceType}} <small>{{.ErpInvoiceType}}</small>{{end}}</td>
       </tr>
       {{end}}

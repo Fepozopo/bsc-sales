@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Fepozopo/bsc-sales/internal/access"
 	_ "modernc.org/sqlite" // Register the SQLite driver for the fixture database.
 )
 
@@ -196,6 +197,12 @@ func TestReportPagination(t *testing.T) {
 			t.Errorf("out-of-range invoice page returned %d with Location %q, want 302 to %q", response.Code, location, wantLocation)
 		}
 		getPage(t, site, target+"&item_page=0", http.StatusBadRequest)
+
+		body = getPage(t, site, target+"&sku=pad-01&item_page=8", http.StatusOK)
+		requireText(t, html.UnescapeString(body), "Matching item sales <strong>$7,060.00</strong>",
+			"Showing 351–353 of 353",
+			`href="/customers/00042?address_q=Suite+200&from=2026-12-01&item_page=7&sku=pad-01&source=NORTH#item-history"`)
+		excludeText(t, body, "Indigo ink refill", "of 706")
 	})
 }
 
@@ -497,6 +504,78 @@ func TestCustomerAddressSearch(t *testing.T) {
 	body = getPage(t, site, "/customers/00042?address_q=impossible", http.StatusOK)
 	requireText(t, body, "Total sales <strong>$0.00</strong>", "No invoices match", "No items match")
 	excludeText(t, body, "/invoices/000101", "/invoices/000102", "/invoices/000103")
+}
+
+// TestCustomerSKUFilter checks that a complete SKU narrows both histories and totals,
+// and that clearing one filter preserves the other selections.
+func TestCustomerSKUFilter(t *testing.T) {
+	site := testSite(t)
+	body := getPage(t, site, "/customers/00042?sku=+pad-01+", http.StatusOK)
+	requireText(t, body, `name="sku" value="pad-01"`, "Matching item sales <strong>$90.00</strong>",
+		`class="number">$30.00</td>`, `class="number">$60.00</td>`, `href="/items?sku=PAD-01"`)
+	excludeText(t, body, "/invoices/000102", "Counter display box", "Kraft gift tag")
+
+	body = getPage(t, site, "/customers/00042?sku=PAD-01&address=1&from=2026-05-04&source=NORTH", http.StatusOK)
+	requireText(t, body, "Matching item sales <strong>$30.00</strong>", `href="/items?sku=PAD-01&amp;source=NORTH"`,
+		`href="/customers/00042?address=1&amp;from=2026-05-04&amp;source=NORTH">Clear item code`,
+		`href="/customers/00042?address=1&amp;sku=PAD-01&amp;source=NORTH">Clear dates`,
+		`href="/customers/00042?from=2026-05-04&amp;sku=PAD-01&amp;source=NORTH">Clear ship-to`)
+	excludeText(t, body, "/invoices/000103")
+
+	body = getPage(t, site, "/customers/00057?sku=PAD-01", http.StatusOK)
+	requireText(t, body, "Matching item sales <strong>$60.00</strong>", "/invoices/000104", "/invoices/000105")
+	body = getPage(t, site, "/customers/00042?sku=PAD", http.StatusOK)
+	requireText(t, body, "No invoices match", "No items match")
+}
+
+// TestItemDetails checks invoice links, the separation of item details and stock
+// quantities, and the fallback when the published item is missing or restricted.
+func TestItemDetails(t *testing.T) {
+	db := testDB(t)
+	preview := NewPreviewHandler(db)
+	body := getPage(t, preview, "/invoices/000101?source=NORTH", http.StatusOK)
+	requireText(t, body, `href="/items?sku=PAD-01&amp;source=NORTH"`)
+	body = getPage(t, preview, "/items?sku=pad-01&source=NORTH", http.StatusOK)
+	requireText(t, body, "Item PAD-01", "Pocket notepad", "Inventory details are unavailable",
+		`href="/invoices?sku=PAD-01&amp;source=NORTH"`)
+
+	if _, err := db.ExecContext(t.Context(), `
+		INSERT INTO inventory_snapshot VALUES (1, '2026-05-15', '2026-05-16T00:00:00Z', 'snapshot.xlsx', 2, 1);
+		INSERT INTO sku_inventory VALUES
+		  ('PAD-01', 'BAS', 'Stationery', 'Carryover', 'Stockroom notepad', 'Birthday', '0012345', 'Gold', 'A6', 'R01', 1, 40500, 20000, 7000, 2000, 0, 0, 0, 0, 0, 0),
+		  ('A/B+1 #2', 'BAS', '', '', 'Inventory-only item', '', '', '', '', '', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+	`); err != nil {
+		t.Fatalf("seed item inventory: %v", err)
+	}
+	reports := NewHandler(db)
+	account := access.Account{Scope: access.SalesScope{Sources: []string{"NORTH"}}}
+	scoped := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		serveAccountReports(w, r, reports, account)
+	})
+	body = getPage(t, scoped, "/items?sku=PAD-01&source=NORTH&source=BSC", http.StatusOK)
+	requireText(t, body, "Pocket notepad", "Inventory details are unavailable")
+	excludeText(t, body, "Stockroom notepad", "0012345", "Stationery", "40.5", "2026-05-15")
+	getPage(t, scoped, "/items?sku=A%2FB%2B1+%232&source=BSC", http.StatusNotFound)
+	getPage(t, scoped, "/items?sku=TAG-04&source=DIRECT", http.StatusNotFound)
+	getPage(t, preview, "/items?sku=missing", http.StatusNotFound)
+
+	account.Scope.Sources = []string{"BSC"}
+	body = getPage(t, scoped, "/items?sku=pad-01", http.StatusOK)
+	details, inventory, found := strings.Cut(body, `<h2 id="item-inventory">Inventory</h2>`)
+	if !found {
+		t.Fatal("missing inventory section")
+	}
+	requireText(t, details, "Stockroom notepad", `<h2 id="item-details">Item details</h2>`,
+		"<dt>Product line</dt><dd>BAS</dd>", "<dt>Class description</dt><dd>Stationery</dd>",
+		"<dt>UPC</dt><dd>0012345</dd>", "<dt>Card size</dt><dd>A6</dd>",
+		"<dt>Occasion</dt><dd>Birthday</dd>", "<dt>Foil</dt><dd>Gold</dd>",
+		"<dt>Royalty code</dt><dd>R01</dd>", "<dt>Status</dt><dd>Carryover</dd>", "<dt>Inactive</dt><dd>Yes</dd>")
+	excludeText(t, inventory, "<dt>Product line</dt>", "<dt>UPC</dt>", "<dt>Status</dt>")
+	requireText(t, inventory, `<time datetime="2026-05-15">2026-05-15</time>`,
+		"<dt>On hand</dt><dd>40.5</dd>", "<dt>On purchase orders</dt><dd>20</dd>",
+		"<dt>On sales orders</dt><dd>7</dd>", "<dt>On backorder</dt><dd>2</dd>")
+	body = getPage(t, scoped, "/items?sku=A%2FB%2B1+%232", http.StatusOK)
+	requireText(t, html.UnescapeString(body), "Item A/B+1 #2", "Inventory-only item")
 }
 
 // testSite returns a local preview handler backed by a seeded SQLite database

@@ -27,6 +27,59 @@ func (q *Queries) GetInventorySnapshot(ctx context.Context) (InventorySnapshot, 
 	return i, err
 }
 
+const getItemInventory = `-- name: GetItemInventory :one
+SELECT i.sku, i.product_line, i.description, i.class_description, i.upc, i.card_size,
+       i.occasion, i.foil, i.royalty_code, i.status, i.inactive,
+       i.on_hand, i.on_po, i.on_sales_order, i.on_backorder, s.report_date
+FROM sku_inventory i
+CROSS JOIN inventory_snapshot s
+WHERE i.sku = ?1 AND s.id = 1
+`
+
+type GetItemInventoryRow struct {
+	Sku              string
+	ProductLine      string
+	Description      string
+	ClassDescription string
+	Upc              string
+	CardSize         string
+	Occasion         string
+	Foil             string
+	RoyaltyCode      string
+	Status           string
+	Inactive         int64
+	OnHand           int64
+	OnPo             int64
+	OnSalesOrder     int64
+	OnBackorder      int64
+	ReportDate       string
+}
+
+// Read item attributes and dated stock quantities from the same published snapshot.
+func (q *Queries) GetItemInventory(ctx context.Context, sku string) (GetItemInventoryRow, error) {
+	row := q.db.QueryRowContext(ctx, getItemInventory, sku)
+	var i GetItemInventoryRow
+	err := row.Scan(
+		&i.Sku,
+		&i.ProductLine,
+		&i.Description,
+		&i.ClassDescription,
+		&i.Upc,
+		&i.CardSize,
+		&i.Occasion,
+		&i.Foil,
+		&i.RoyaltyCode,
+		&i.Status,
+		&i.Inactive,
+		&i.OnHand,
+		&i.OnPo,
+		&i.OnSalesOrder,
+		&i.OnBackorder,
+		&i.ReportDate,
+	)
+	return i, err
+}
+
 const listInventoryItems = `-- name: ListInventoryItems :many
 SELECT sku, product_line, class_description, status, description, occasion, upc, foil, card_size, royalty_code, inactive, on_hand, on_po, on_sales_order, on_backorder, sold_ytd, issued_ytd, sales_ytd, sold_py, issued_py, sales_py FROM sku_inventory WHERE product_line = ? ORDER BY sku
 `

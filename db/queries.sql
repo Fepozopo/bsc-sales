@@ -233,39 +233,63 @@ WHERE o.customer_no = sqlc.arg(customer_no)
   );
 
 -- name: GetCustomerHistorySummary :one
--- Count lines through the order index without loading item descriptions.
+-- Use the full total unless a SKU is selected. A NULL line sum means no match;
+-- zero-dollar matching lines still count.
+WITH history AS (
+    SELECT o.order_id, o.invoice_date,
+           CASE WHEN CAST(sqlc.arg(sku) AS TEXT) = '' THEN o.invoice_total
+                ELSE (SELECT SUM(l.extension_amount) FROM order_lines l
+                      WHERE l.order_id = o.order_id AND l.item_code = sqlc.arg(sku) COLLATE NOCASE)
+           END AS sales_amount
+    FROM orders o
+    WHERE o.customer_no = sqlc.arg(customer_no)
+      AND (CAST(sqlc.arg(address_ids) AS TEXT) = ''
+           OR o.ship_to_address_id IN (SELECT value FROM json_each(NULLIF(sqlc.arg(address_ids), ''))))
+      AND (CAST(sqlc.arg(date_from) AS TEXT) = '' OR o.invoice_date >= sqlc.arg(date_from))
+      AND (CAST(sqlc.arg(date_to) AS TEXT) = '' OR o.invoice_date <= sqlc.arg(date_to))
+      AND EXISTS (
+          SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = o.order_id
+          AND (CAST(sqlc.arg(sales_sources) AS TEXT) = 'null'
+               OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(sqlc.arg(sales_sources), ''))))
+      )
+)
 SELECT COUNT(*) AS invoice_count,
-       CAST(COALESCE(SUM(o.invoice_total), 0) AS INTEGER) AS sales_total,
-       CAST(COALESCE(MAX(o.invoice_date), '') AS TEXT) AS latest_invoice,
-       CAST(COALESCE(SUM((SELECT COUNT(*) FROM order_lines l WHERE l.order_id = o.order_id)), 0) AS INTEGER) AS item_count
-FROM orders o
-WHERE o.customer_no = sqlc.arg(customer_no)
-  AND (CAST(sqlc.arg(address_ids) AS TEXT) = ''
-       OR o.ship_to_address_id IN (SELECT value FROM json_each(NULLIF(sqlc.arg(address_ids), ''))))
-  AND (CAST(sqlc.arg(date_from) AS TEXT) = '' OR o.invoice_date >= sqlc.arg(date_from))
-  AND (CAST(sqlc.arg(date_to) AS TEXT) = '' OR o.invoice_date <= sqlc.arg(date_to))
-  AND EXISTS (
-      SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = o.order_id
-      AND (CAST(sqlc.arg(sales_sources) AS TEXT) = 'null'
-           OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(sqlc.arg(sales_sources), ''))))
-  );
+       CAST(COALESCE(SUM(h.sales_amount), 0) AS INTEGER) AS sales_total,
+       CAST(COALESCE(MAX(h.invoice_date), '') AS TEXT) AS latest_invoice,
+       CAST(COALESCE(SUM((
+           SELECT COUNT(*) FROM order_lines l WHERE l.order_id = h.order_id
+             AND (CAST(sqlc.arg(sku) AS TEXT) = '' OR l.item_code = sqlc.arg(sku) COLLATE NOCASE)
+       )), 0) AS INTEGER) AS item_count
+FROM history h
+WHERE h.sales_amount IS NOT NULL;
 
 -- name: ListCustomerInvoices :many
-SELECT o.invoice_no, o.erp_invoice_type, o.invoice_date, o.ship_to_name,
-       a.address1, a.address2, a.address3, a.city, a.state, a.zip, a.country, o.invoice_total
-FROM orders o
-JOIN ship_to_addresses a ON a.address_id = o.ship_to_address_id
-WHERE o.customer_no = sqlc.arg(customer_no)
-  AND (CAST(sqlc.arg(address_ids) AS TEXT) = ''
-       OR o.ship_to_address_id IN (SELECT value FROM json_each(NULLIF(sqlc.arg(address_ids), ''))))
-  AND (CAST(sqlc.arg(date_from) AS TEXT) = '' OR o.invoice_date >= sqlc.arg(date_from))
-  AND (CAST(sqlc.arg(date_to) AS TEXT) = '' OR o.invoice_date <= sqlc.arg(date_to))
-  AND EXISTS (
-      SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = o.order_id
-      AND (CAST(sqlc.arg(sales_sources) AS TEXT) = 'null'
-           OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(sqlc.arg(sales_sources), ''))))
-  )
-ORDER BY o.invoice_date DESC, o.invoice_no DESC, o.erp_invoice_type, o.order_id
+-- Keep the invoice row once and use only matching line extensions when filtered.
+WITH history AS (
+    SELECT o.order_id, o.invoice_no, o.erp_invoice_type, o.invoice_date, o.ship_to_name, o.ship_to_address_id,
+           CASE WHEN CAST(sqlc.arg(sku) AS TEXT) = '' THEN o.invoice_total
+                ELSE (SELECT SUM(l.extension_amount) FROM order_lines l
+                      WHERE l.order_id = o.order_id AND l.item_code = sqlc.arg(sku) COLLATE NOCASE)
+           END AS sales_amount
+    FROM orders o
+    WHERE o.customer_no = sqlc.arg(customer_no)
+      AND (CAST(sqlc.arg(address_ids) AS TEXT) = ''
+           OR o.ship_to_address_id IN (SELECT value FROM json_each(NULLIF(sqlc.arg(address_ids), ''))))
+      AND (CAST(sqlc.arg(date_from) AS TEXT) = '' OR o.invoice_date >= sqlc.arg(date_from))
+      AND (CAST(sqlc.arg(date_to) AS TEXT) = '' OR o.invoice_date <= sqlc.arg(date_to))
+      AND EXISTS (
+          SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = o.order_id
+          AND (CAST(sqlc.arg(sales_sources) AS TEXT) = 'null'
+               OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(sqlc.arg(sales_sources), ''))))
+      )
+)
+SELECT h.invoice_no, h.erp_invoice_type, h.invoice_date, h.ship_to_name,
+       a.address1, a.address2, a.address3, a.city, a.state, a.zip, a.country,
+       CAST(h.sales_amount AS INTEGER) AS sales_amount
+FROM history h
+JOIN ship_to_addresses a ON a.address_id = h.ship_to_address_id
+WHERE h.sales_amount IS NOT NULL
+ORDER BY h.invoice_date DESC, h.invoice_no DESC, h.erp_invoice_type, h.order_id
 LIMIT sqlc.arg(page_size) OFFSET sqlc.arg(page_offset);
 
 -- name: ListCustomerItems :many
@@ -273,6 +297,7 @@ SELECT o.invoice_no, o.erp_invoice_type, o.invoice_date, l.item_code, l.item_cod
 FROM orders o
 JOIN order_lines l ON l.order_id = o.order_id
 WHERE o.customer_no = sqlc.arg(customer_no)
+   AND (CAST(sqlc.arg(sku) AS TEXT) = '' OR l.item_code = sqlc.arg(sku) COLLATE NOCASE)
   AND (CAST(sqlc.arg(address_ids) AS TEXT) = ''
        OR o.ship_to_address_id IN (SELECT value FROM json_each(NULLIF(sqlc.arg(address_ids), ''))))
   AND (CAST(sqlc.arg(date_from) AS TEXT) = '' OR o.invoice_date >= sqlc.arg(date_from))
@@ -282,5 +307,18 @@ WHERE o.customer_no = sqlc.arg(customer_no)
       AND (CAST(sqlc.arg(sales_sources) AS TEXT) = 'null'
            OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(sqlc.arg(sales_sources), ''))))
   )
-ORDER BY o.invoice_date DESC, o.invoice_no DESC, o.erp_invoice_type, o.order_id, l.line_id
-LIMIT sqlc.arg(page_size) OFFSET sqlc.arg(page_offset);
+ ORDER BY o.invoice_date DESC, o.invoice_no DESC, o.erp_invoice_type, o.order_id, l.line_id
+ LIMIT sqlc.arg(page_size) OFFSET sqlc.arg(page_offset);
+
+-- name: GetVisibleInvoiceItem :one
+-- Prefer the latest available description from a document the account can see.
+SELECT l.item_code, l.item_code_desc
+FROM order_lines l JOIN orders o ON o.order_id = l.order_id
+WHERE l.item_code = sqlc.arg(sku) COLLATE NOCASE
+  AND EXISTS (
+      SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = o.order_id
+      AND (CAST(sqlc.arg(sales_sources) AS TEXT) = 'null'
+           OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(sqlc.arg(sales_sources), ''))))
+  )
+ORDER BY l.item_code_desc = '', o.invoice_date DESC, o.order_id DESC, l.line_id
+LIMIT 1;

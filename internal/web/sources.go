@@ -69,6 +69,12 @@ func (selection sourceSelection) InvoiceURL(number, erpType string) string {
 	return selection.URL(path)
 }
 
+// ItemURL links to a SKU's inventory and carries the sales source selection for
+// its invoice information. A query value accommodates codes with path separators.
+func (selection sourceSelection) ItemURL(sku string) string {
+	return "/items?" + url.Values{"sku": {sku}, "source": selection}.Encode()
+}
+
 // sourceFilter holds the report's available source choices and active selection.
 type sourceFilter struct {
 	Options  []string

@@ -82,6 +82,8 @@ type customerPage struct {
 	AddressSearch   string
 	ActiveAddress   salesdb.GetCustomerAddressRow
 	AllAddressesURL string
+	SKU             string
+	ClearSKUURL     string
 	Dates           dateRange
 	Sources         sourceFilter
 	ClearDatesURL   string
@@ -111,6 +113,7 @@ func NewHandler(db *sql.DB) http.Handler {
 	mux.HandleFunc("GET /invoices/{invoice}/{type}", s.invoice)
 	mux.HandleFunc("GET /salespeople/{salesperson}", s.salesperson)
 	mux.HandleFunc("GET /customers/{customer}", s.customer)
+	mux.HandleFunc("GET /items", s.item)
 	mux.HandleFunc("GET /inactive-customers", s.inactiveCustomers)
 	mux.HandleFunc("GET /sales-map", s.salesMap)
 	mux.HandleFunc("GET /hot-sheet", s.hotSheet)
@@ -350,7 +353,7 @@ func (s site) invoice(w http.ResponseWriter, r *http.Request) {
 }
 
 // customer renders independently paged invoice and item histories and their
-// full summary under the permitted source selection, address, and dates.
+// full summary under the permitted source selection, address, dates, and SKU.
 func (s site) customer(w http.ResponseWriter, r *http.Request) {
 	invoiceOffset, ok := invoiceNavigation.offset(w, r)
 	if !ok {
@@ -364,6 +367,7 @@ func (s site) customer(w http.ResponseWriter, r *http.Request) {
 	customerNo := r.PathValue("customer")
 	accountSources := salesSourcesParam(r, nil)
 	values := r.URL.Query()
+	sku := strings.TrimSpace(values.Get("sku"))
 	dates, err := parseDateRange(values)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -443,7 +447,7 @@ func (s site) customer(w http.ResponseWriter, r *http.Request) {
 	}
 	summary, err := queries.GetCustomerHistorySummary(ctx, salesdb.GetCustomerHistorySummaryParams{
 		CustomerNo: customerNo, AddressIds: addressIDs, DateFrom: dates.DateFrom, DateTo: dates.DateTo,
-		SalesSources: allowedSources,
+		Sku: sku, SalesSources: allowedSources,
 	})
 	if err != nil {
 		serverError(w, "get_customer_history_summary", err)
@@ -464,7 +468,7 @@ func (s site) customer(w http.ResponseWriter, r *http.Request) {
 	}
 	invoices, err := queries.ListCustomerInvoices(ctx, salesdb.ListCustomerInvoicesParams{
 		CustomerNo: customerNo, AddressIds: addressIDs, DateFrom: dates.DateFrom, DateTo: dates.DateTo,
-		SalesSources: allowedSources, PageSize: reportPageSize, PageOffset: invoiceOffset,
+		Sku: sku, SalesSources: allowedSources, PageSize: reportPageSize, PageOffset: invoiceOffset,
 	})
 	if err != nil {
 		serverError(w, "list_customer_invoices", err)
@@ -472,7 +476,7 @@ func (s site) customer(w http.ResponseWriter, r *http.Request) {
 	}
 	items, err := queries.ListCustomerItems(ctx, salesdb.ListCustomerItemsParams{
 		CustomerNo: customerNo, AddressIds: addressIDs, DateFrom: dates.DateFrom, DateTo: dates.DateTo,
-		SalesSources: allowedSources, PageSize: reportPageSize, PageOffset: itemOffset,
+		Sku: sku, SalesSources: allowedSources, PageSize: reportPageSize, PageOffset: itemOffset,
 	})
 	if err != nil {
 		serverError(w, "list_customer_items", err)
@@ -489,22 +493,32 @@ func (s site) customer(w http.ResponseWriter, r *http.Request) {
 	if addressSearch != "" {
 		filterValues.Set("address_q", addressSearch)
 	}
+	if sku != "" {
+		filterValues.Set("sku", sku)
+	}
 	customerURL := url.URL{Path: r.URL.Path, RawPath: r.URL.RawPath, RawQuery: filterValues.Encode()}
 	clearDatesURL := customerURL.String()
-	filterValues.Del("address")
-	filterValues.Del("address_q")
 	if dates.DateFrom != "" {
 		filterValues.Set("from", dates.DateFrom)
 	}
 	if dates.DateTo != "" {
 		filterValues.Set("to", dates.DateTo)
 	}
+	filterValues.Del("sku")
+	customerURL.RawQuery = filterValues.Encode()
+	clearSKUURL := customerURL.String()
+	if sku != "" {
+		filterValues.Set("sku", sku)
+	}
+	filterValues.Del("address")
+	filterValues.Del("address_q")
 	customerURL.RawQuery = filterValues.Encode()
 
 	render(w, "customer.html", customerPage{
 		Header:   pageHeader(r, customer.BillToName, "invoices", sources.Selected),
 		Customer: customer, ActiveAddress: active,
 		AddressSearch: addressSearch, AllAddressesURL: customerURL.String(),
+		SKU: sku, ClearSKUURL: clearSKUURL,
 		Dates: dates, Sources: sources, ClearDatesURL: clearDatesURL,
 		Invoices: invoices, Items: items, Summary: summary,
 		InvoicePager: invoiceNavigation.paginate(r, invoiceOffset, summary.InvoiceCount),

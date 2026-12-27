@@ -175,24 +175,37 @@ func (q *Queries) GetCustomerAddress(ctx context.Context, arg GetCustomerAddress
 }
 
 const getCustomerHistorySummary = `-- name: GetCustomerHistorySummary :one
+WITH history AS (
+    SELECT o.order_id, o.invoice_date,
+           CASE WHEN CAST(?1 AS TEXT) = '' THEN o.invoice_total
+                ELSE (SELECT SUM(l.extension_amount) FROM order_lines l
+                      WHERE l.order_id = o.order_id AND l.item_code = ?1 COLLATE NOCASE)
+           END AS sales_amount
+    FROM orders o
+    WHERE o.customer_no = ?2
+      AND (CAST(?3 AS TEXT) = ''
+           OR o.ship_to_address_id IN (SELECT value FROM json_each(NULLIF(?3, ''))))
+      AND (CAST(?4 AS TEXT) = '' OR o.invoice_date >= ?4)
+      AND (CAST(?5 AS TEXT) = '' OR o.invoice_date <= ?5)
+      AND EXISTS (
+          SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = o.order_id
+          AND (CAST(?6 AS TEXT) = 'null'
+               OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(?6, ''))))
+      )
+)
 SELECT COUNT(*) AS invoice_count,
-       CAST(COALESCE(SUM(o.invoice_total), 0) AS INTEGER) AS sales_total,
-       CAST(COALESCE(MAX(o.invoice_date), '') AS TEXT) AS latest_invoice,
-       CAST(COALESCE(SUM((SELECT COUNT(*) FROM order_lines l WHERE l.order_id = o.order_id)), 0) AS INTEGER) AS item_count
-FROM orders o
-WHERE o.customer_no = ?1
-  AND (CAST(?2 AS TEXT) = ''
-       OR o.ship_to_address_id IN (SELECT value FROM json_each(NULLIF(?2, ''))))
-  AND (CAST(?3 AS TEXT) = '' OR o.invoice_date >= ?3)
-  AND (CAST(?4 AS TEXT) = '' OR o.invoice_date <= ?4)
-  AND EXISTS (
-      SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = o.order_id
-      AND (CAST(?5 AS TEXT) = 'null'
-           OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(?5, ''))))
-  )
+       CAST(COALESCE(SUM(h.sales_amount), 0) AS INTEGER) AS sales_total,
+       CAST(COALESCE(MAX(h.invoice_date), '') AS TEXT) AS latest_invoice,
+       CAST(COALESCE(SUM((
+           SELECT COUNT(*) FROM order_lines l WHERE l.order_id = h.order_id
+             AND (CAST(?1 AS TEXT) = '' OR l.item_code = ?1 COLLATE NOCASE)
+       )), 0) AS INTEGER) AS item_count
+FROM history h
+WHERE h.sales_amount IS NOT NULL
 `
 
 type GetCustomerHistorySummaryParams struct {
+	Sku          string
 	CustomerNo   string
 	AddressIds   string
 	DateFrom     string
@@ -207,9 +220,11 @@ type GetCustomerHistorySummaryRow struct {
 	ItemCount     int64
 }
 
-// Count lines through the order index without loading item descriptions.
+// Use the full total unless a SKU is selected. A NULL line sum means no match;
+// zero-dollar matching lines still count.
 func (q *Queries) GetCustomerHistorySummary(ctx context.Context, arg GetCustomerHistorySummaryParams) (GetCustomerHistorySummaryRow, error) {
 	row := q.db.QueryRowContext(ctx, getCustomerHistorySummary,
+		arg.Sku,
 		arg.CustomerNo,
 		arg.AddressIds,
 		arg.DateFrom,
@@ -270,33 +285,75 @@ func (q *Queries) GetSalesperson(ctx context.Context, arg GetSalespersonParams) 
 	return i, err
 }
 
-const listCustomerInvoices = `-- name: ListCustomerInvoices :many
-SELECT o.invoice_no, o.erp_invoice_type, o.invoice_date, o.ship_to_name,
-       a.address1, a.address2, a.address3, a.city, a.state, a.zip, a.country, o.invoice_total
-FROM orders o
-JOIN ship_to_addresses a ON a.address_id = o.ship_to_address_id
-WHERE o.customer_no = ?1
-  AND (CAST(?2 AS TEXT) = ''
-       OR o.ship_to_address_id IN (SELECT value FROM json_each(NULLIF(?2, ''))))
-  AND (CAST(?3 AS TEXT) = '' OR o.invoice_date >= ?3)
-  AND (CAST(?4 AS TEXT) = '' OR o.invoice_date <= ?4)
+const getVisibleInvoiceItem = `-- name: GetVisibleInvoiceItem :one
+SELECT l.item_code, l.item_code_desc
+FROM order_lines l JOIN orders o ON o.order_id = l.order_id
+WHERE l.item_code = ?1 COLLATE NOCASE
   AND EXISTS (
       SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = o.order_id
-      AND (CAST(?5 AS TEXT) = 'null'
-           OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(?5, ''))))
+      AND (CAST(?2 AS TEXT) = 'null'
+           OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(?2, ''))))
   )
-ORDER BY o.invoice_date DESC, o.invoice_no DESC, o.erp_invoice_type, o.order_id
-LIMIT ?7 OFFSET ?6
+ORDER BY l.item_code_desc = '', o.invoice_date DESC, o.order_id DESC, l.line_id
+LIMIT 1
+`
+
+type GetVisibleInvoiceItemParams struct {
+	Sku          string
+	SalesSources string
+}
+
+type GetVisibleInvoiceItemRow struct {
+	ItemCode     string
+	ItemCodeDesc string
+}
+
+// Prefer the latest available description from a document the account can see.
+func (q *Queries) GetVisibleInvoiceItem(ctx context.Context, arg GetVisibleInvoiceItemParams) (GetVisibleInvoiceItemRow, error) {
+	row := q.db.QueryRowContext(ctx, getVisibleInvoiceItem, arg.Sku, arg.SalesSources)
+	var i GetVisibleInvoiceItemRow
+	err := row.Scan(&i.ItemCode, &i.ItemCodeDesc)
+	return i, err
+}
+
+const listCustomerInvoices = `-- name: ListCustomerInvoices :many
+WITH history AS (
+    SELECT o.order_id, o.invoice_no, o.erp_invoice_type, o.invoice_date, o.ship_to_name, o.ship_to_address_id,
+           CASE WHEN CAST(?3 AS TEXT) = '' THEN o.invoice_total
+                ELSE (SELECT SUM(l.extension_amount) FROM order_lines l
+                      WHERE l.order_id = o.order_id AND l.item_code = ?3 COLLATE NOCASE)
+           END AS sales_amount
+    FROM orders o
+    WHERE o.customer_no = ?4
+      AND (CAST(?5 AS TEXT) = ''
+           OR o.ship_to_address_id IN (SELECT value FROM json_each(NULLIF(?5, ''))))
+      AND (CAST(?6 AS TEXT) = '' OR o.invoice_date >= ?6)
+      AND (CAST(?7 AS TEXT) = '' OR o.invoice_date <= ?7)
+      AND EXISTS (
+          SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = o.order_id
+          AND (CAST(?8 AS TEXT) = 'null'
+               OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(?8, ''))))
+      )
+)
+SELECT h.invoice_no, h.erp_invoice_type, h.invoice_date, h.ship_to_name,
+       a.address1, a.address2, a.address3, a.city, a.state, a.zip, a.country,
+       CAST(h.sales_amount AS INTEGER) AS sales_amount
+FROM history h
+JOIN ship_to_addresses a ON a.address_id = h.ship_to_address_id
+WHERE h.sales_amount IS NOT NULL
+ORDER BY h.invoice_date DESC, h.invoice_no DESC, h.erp_invoice_type, h.order_id
+LIMIT ?2 OFFSET ?1
 `
 
 type ListCustomerInvoicesParams struct {
+	PageOffset   int64
+	PageSize     int64
+	Sku          string
 	CustomerNo   string
 	AddressIds   string
 	DateFrom     string
 	DateTo       string
 	SalesSources string
-	PageOffset   int64
-	PageSize     int64
 }
 
 type ListCustomerInvoicesRow struct {
@@ -311,18 +368,20 @@ type ListCustomerInvoicesRow struct {
 	State          string
 	Zip            string
 	Country        string
-	InvoiceTotal   int64
+	SalesAmount    int64
 }
 
+// Keep the invoice row once and use only matching line extensions when filtered.
 func (q *Queries) ListCustomerInvoices(ctx context.Context, arg ListCustomerInvoicesParams) ([]ListCustomerInvoicesRow, error) {
 	rows, err := q.db.QueryContext(ctx, listCustomerInvoices,
+		arg.PageOffset,
+		arg.PageSize,
+		arg.Sku,
 		arg.CustomerNo,
 		arg.AddressIds,
 		arg.DateFrom,
 		arg.DateTo,
 		arg.SalesSources,
-		arg.PageOffset,
-		arg.PageSize,
 	)
 	if err != nil {
 		return nil, err
@@ -343,7 +402,7 @@ func (q *Queries) ListCustomerInvoices(ctx context.Context, arg ListCustomerInvo
 			&i.State,
 			&i.Zip,
 			&i.Country,
-			&i.InvoiceTotal,
+			&i.SalesAmount,
 		); err != nil {
 			return nil, err
 		}
@@ -363,21 +422,23 @@ SELECT o.invoice_no, o.erp_invoice_type, o.invoice_date, l.item_code, l.item_cod
 FROM orders o
 JOIN order_lines l ON l.order_id = o.order_id
 WHERE o.customer_no = ?1
-  AND (CAST(?2 AS TEXT) = ''
-       OR o.ship_to_address_id IN (SELECT value FROM json_each(NULLIF(?2, ''))))
-  AND (CAST(?3 AS TEXT) = '' OR o.invoice_date >= ?3)
-  AND (CAST(?4 AS TEXT) = '' OR o.invoice_date <= ?4)
+   AND (CAST(?2 AS TEXT) = '' OR l.item_code = ?2 COLLATE NOCASE)
+  AND (CAST(?3 AS TEXT) = ''
+       OR o.ship_to_address_id IN (SELECT value FROM json_each(NULLIF(?3, ''))))
+  AND (CAST(?4 AS TEXT) = '' OR o.invoice_date >= ?4)
+  AND (CAST(?5 AS TEXT) = '' OR o.invoice_date <= ?5)
   AND EXISTS (
       SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = o.order_id
-      AND (CAST(?5 AS TEXT) = 'null'
-           OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(?5, ''))))
+      AND (CAST(?6 AS TEXT) = 'null'
+           OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(?6, ''))))
   )
-ORDER BY o.invoice_date DESC, o.invoice_no DESC, o.erp_invoice_type, o.order_id, l.line_id
-LIMIT ?7 OFFSET ?6
+ ORDER BY o.invoice_date DESC, o.invoice_no DESC, o.erp_invoice_type, o.order_id, l.line_id
+ LIMIT ?8 OFFSET ?7
 `
 
 type ListCustomerItemsParams struct {
 	CustomerNo   string
+	Sku          string
 	AddressIds   string
 	DateFrom     string
 	DateTo       string
@@ -398,6 +459,7 @@ type ListCustomerItemsRow struct {
 func (q *Queries) ListCustomerItems(ctx context.Context, arg ListCustomerItemsParams) ([]ListCustomerItemsRow, error) {
 	rows, err := q.db.QueryContext(ctx, listCustomerItems,
 		arg.CustomerNo,
+		arg.Sku,
 		arg.AddressIds,
 		arg.DateFrom,
 		arg.DateTo,

@@ -24,7 +24,8 @@
     <tbody>
       {{range .Lines}}
       <tr>
-        <td>{{.ItemCode}}</td><td>{{.ItemCodeDesc}}</td>
+        <td>{{if .ItemCode}}<a href="{{$.Sources.Selected.ItemURL .ItemCode}}">{{.ItemCode}}</a>{{end}}</td>
+        <td>{{.ItemCodeDesc}}</td>
         <td class="number">{{quantity .QuantityShipped}}</td><td class="number">{{unitPrice .UnitPrice}}</td>
         <td class="number">{{money .ExtensionAmount}}</td>
       </tr>

@@ -7,6 +7,15 @@ SELECT DISTINCT product_line FROM sku_inventory ORDER BY product_line;
 -- name: ListInventoryItems :many
 SELECT * FROM sku_inventory WHERE product_line = ? ORDER BY sku;
 
+-- name: GetItemInventory :one
+-- Read item attributes and dated stock quantities from the same published snapshot.
+SELECT i.sku, i.product_line, i.description, i.class_description, i.upc, i.card_size,
+       i.occasion, i.foil, i.royalty_code, i.status, i.inactive,
+       i.on_hand, i.on_po, i.on_sales_order, i.on_backorder, s.report_date
+FROM sku_inventory i
+CROSS JOIN inventory_snapshot s
+WHERE i.sku = sqlc.arg(sku) AND s.id = 1;
+
 -- name: ListMonthlyInventoryDemand :many
 -- Warehouse demand spans all sales sources. QuantityShipped already includes
 -- kit components. Sage reports returned quantities separately from sold units,

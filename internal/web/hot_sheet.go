@@ -24,9 +24,9 @@ var hotSheetSources = map[string]string{
 	"GTG": "GTG", "OAT": "OAT", "SMD": "SM",
 }
 
-// canDownloadHotSheet is the shared deny-by-default check for both the product
-// picker and the download route. URL report filters never grant access.
-func canDownloadHotSheet(scope access.SalesScope, productLine string) bool {
+// canViewInventory checks the account grant for a product line on item pages
+// and the Hot Sheet. URL report filters never grant inventory access.
+func canViewInventory(scope access.SalesScope, productLine string) bool {
 	source, mapped := hotSheetSources[productLine]
 	return mapped && (scope.All || slices.Contains(scope.Sources, source))
 }
@@ -45,7 +45,7 @@ func (s site) hotSheet(w http.ResponseWriter, r *http.Request) {
 	page := hotSheetPage{Header: pageHeader(r, "Hot Sheet", "hot-sheet", nil)}
 	scope := reportAccount(r).Scope
 	for line := range hotSheetSources {
-		if canDownloadHotSheet(scope, line) {
+		if canViewInventory(scope, line) {
 			page.HasGrant = true
 			break
 		}
@@ -86,7 +86,7 @@ func (s site) hotSheet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, line := range lines {
-		if canDownloadHotSheet(scope, line) {
+		if canViewInventory(scope, line) {
 			page.ProductLines = append(page.ProductLines, line)
 		}
 	}
@@ -97,7 +97,7 @@ func (s site) hotSheet(w http.ResponseWriter, r *http.Request) {
 // then sends a private attachment from the selected inventory snapshot.
 func (s site) downloadHotSheet(w http.ResponseWriter, r *http.Request) {
 	lines := r.URL.Query()["product_line"]
-	if len(lines) != 1 || !canDownloadHotSheet(reportAccount(r).Scope, lines[0]) {
+	if len(lines) != 1 || !canViewInventory(reportAccount(r).Scope, lines[0]) {
 		http.NotFound(w, r)
 		return
 	}
