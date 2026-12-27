@@ -37,7 +37,7 @@ func writeMTO(ctx context.Context, styles *sheetStyles, input Input, items []sal
 		bySKU[row.Sku][row.InvoiceMonth] = row.Shipped
 	}
 	start := input.AsOf.AddDate(0, 0, 1)
-	first, before := InvoiceMonths(input.AsOf)
+	first, before := InvoiceMonths(input.DemandThrough)
 	rows := make([]forecastRow, 0, len(items))
 	for _, item := range items {
 		if err := ctx.Err(); err != nil {

@@ -23,11 +23,13 @@ const (
 )
 
 // Input contains the authorized line's inventory and demand read in one
-// database transaction. AsOf is the shared inventory and invoice cutoff.
+// database transaction. AsOf anchors the inventory and stockout calculations;
+// DemandThrough limits the completed invoice months used by the forecast.
 type Input struct {
-	AsOf   time.Time
-	Items  []salesdb.SkuInventory
-	Demand []salesdb.ListMonthlyInventoryDemandRow
+	AsOf          time.Time
+	DemandThrough time.Time
+	Items         []salesdb.SkuInventory
+	Demand        []salesdb.ListMonthlyInventoryDemandRow
 }
 
 // Workbook renders four visible report tabs and a hidden sheet of forecast

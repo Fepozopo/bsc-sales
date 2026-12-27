@@ -1,6 +1,9 @@
 {{template "header" .Header}}
 <h1>Sales Trends</h1>
 <p class="muted">Compare monthly net sales across two calendar years in USD.</p>
+{{if not .InvoiceThrough.IsZero}}
+<p>Invoice data through: <strong>{{.InvoiceThrough.Format "Jan 2, 2006"}}</strong></p>
+{{end}}
 
 {{if ge (len .Years) 2}}
 <form id="sales-trends-filters" class="panel filters" method="get" action="/sales-trends">

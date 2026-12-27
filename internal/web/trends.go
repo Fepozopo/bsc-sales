@@ -1,6 +1,7 @@
 package web
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"math"
@@ -21,18 +22,19 @@ const (
 
 // trendsPage holds the filters and the calendar comparison rendered by Sales Trends.
 type trendsPage struct {
-	Header        headerData
-	Sources       sourceFilter
-	Years         []int64
-	Year, Compare int64
-	Message       string
-	YearToDate    bool
-	Periods       [2]trendPeriod
-	Months        []trendMonth
-	Change        int64
-	Percent       string
-	Low, High     int64
-	ZeroY         float64
+	Header         headerData
+	Sources        sourceFilter
+	Years          []int64
+	Year, Compare  int64
+	Message        string
+	YearToDate     bool
+	InvoiceThrough time.Time
+	Periods        [2]trendPeriod
+	Months         []trendMonth
+	Change         int64
+	Percent        string
+	Low, High      int64
+	ZeroY          float64
 }
 
 // trendPeriod holds the inclusive cutoff and signed total for one calendar year.
@@ -59,36 +61,53 @@ type trendValue struct {
 	Y, Height         float64
 }
 
-// salesTrends renders signed monthly sales for two visible years, using today in
-// the reporting timezone to determine the year-to-date cutoff.
-func (s site) salesTrends(w http.ResponseWriter, r *http.Request, today time.Time) {
+// salesTrends compares two visible years within confirmed invoice coverage.
+// It shows a message instead of a comparison until an import confirms coverage.
+func (s site) salesTrends(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		serverError(w, "begin_sales_trends_read", err)
+		return
+	}
+	defer func() { _ = tx.Rollback() }()
+	// Read coverage, years and totals together so a concurrent refresh cannot
+	// pair a new data set with an old coverage date.
+	s.queries = s.queries.WithTx(tx)
 	sources, ok := s.reportSources(w, r)
 	if !ok {
 		return
 	}
-	years, err := s.queries.ListSalesYears(r.Context(), salesSourcesParam(r, nil))
+	through, err := confirmedInvoiceThrough(ctx, s.queries)
 	if err != nil {
-		serverError(w, "list_sales_years", err)
+		serverError(w, "get_invoice_coverage", err)
 		return
 	}
 	page := trendsPage{
 		Header:  pageHeader(r, "Sales Trends", "sales-trends", sources.Selected),
-		Sources: sources, Years: years,
+		Sources: sources, InvoiceThrough: through,
 	}
-	if len(years) < 2 {
+	if through.IsZero() {
+		page.Message = "Invoice coverage hasn’t been confirmed yet. Ask the import operator to confirm the last complete invoice date."
+		render(w, "sales-trends.html", page)
+		return
+	}
+	page.Years, err = s.queries.ListSalesYears(ctx, salesdb.ListSalesYearsParams{
+		ThroughDate: through.Format(time.DateOnly), SalesSources: salesSourcesParam(r, nil),
+	})
+	if err != nil {
+		serverError(w, "list_sales_years", err)
+		return
+	}
+	if len(page.Years) < 2 {
 		page.Message = "There isn’t enough sales history to compare. At least two visible years are needed."
 		render(w, "sales-trends.html", page)
 		return
 	}
 	values := r.URL.Query()
-	page.Year, page.Compare, err = selectTrendYears(years, values, today)
+	page.Year, page.Compare, err = selectTrendYears(page.Years, values)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	if page.Compare == 0 {
-		page.Message = "There aren’t two completed years to compare by default. Choose any two available years."
-		render(w, "sales-trends.html", page)
 		return
 	}
 
@@ -102,23 +121,18 @@ func (s site) salesTrends(w http.ResponseWriter, r *http.Request, today time.Tim
 		return
 	}
 
-	current := int64(today.Year())
-	page.YearToDate = page.Year == current || page.Compare == current
-	if page.YearToDate && today.YearDay() == 1 {
-		page.Message = "The current year has no elapsed days on January 1."
-		render(w, "sales-trends.html", page)
-		return
-	}
+	partialYear := int64(through.Year())
+	page.YearToDate = (page.Year == partialYear || page.Compare == partialYear) &&
+		(through.Month() != time.December || through.Day() != 31)
 
 	cutoff := time.December
 	day := 31
 	if page.YearToDate {
-		yesterday := previousReportDay(today)
-		cutoff, day = yesterday.Month(), yesterday.Day()
+		cutoff, day = through.Month(), through.Day()
 	}
 	page.Periods[trendComparison].Through = trendCutoff(int(page.Compare), cutoff, day)
 	page.Periods[trendSales].Through = trendCutoff(int(page.Year), cutoff, day)
-	rows, err := s.queries.ListMonthlySales(r.Context(), salesdb.ListMonthlySalesParams{
+	rows, err := s.queries.ListMonthlySales(ctx, salesdb.ListMonthlySalesParams{
 		FirstFrom:     fmt.Sprintf("%04d-01-01", page.Year),
 		FirstThrough:  page.Periods[trendSales].Through.Format(time.DateOnly),
 		SecondFrom:    fmt.Sprintf("%04d-01-01", page.Compare),
@@ -135,35 +149,16 @@ func (s site) salesTrends(w http.ResponseWriter, r *http.Request, today time.Tim
 	render(w, "sales-trends.html", page)
 }
 
-// previousReportDay returns yesterday in the caller's reporting calendar.
-// Represent the date in UTC so daylight saving cannot move the cutoff.
-func previousReportDay(today time.Time) time.Time {
-	return time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, time.UTC).AddDate(0, 0, -1)
-}
-
-// selectTrendYears validates the requested years against visible years in descending
-// order. An omitted comparison defaults to the preceding available year when possible.
-func selectTrendYears(years []int64, values url.Values, today time.Time) (year, compare int64, err error) {
-	current := int64(today.Year())
-	defaults := years
-	if today.YearDay() == 1 {
-		// On January 1 the automatic pair must consist of two completed years.
-		for len(defaults) > 0 && defaults[0] >= current {
-			defaults = defaults[1:]
-		}
-	}
-	requested := values.Get("year")
-	if requested != "" {
+// selectTrendYears validates selections against at least two visible years in
+// descending order. It prefers the prior year for an explicitly selected year.
+func selectTrendYears(years []int64, values url.Values) (year, compare int64, err error) {
+	year = years[0]
+	if requested := values.Get("year"); requested != "" {
 		year, err = strconv.ParseInt(requested, 10, 64)
 		if err != nil || !slices.Contains(years, year) {
 			return 0, 0, errors.New("choose an available sales year")
 		}
-	} else if today.YearDay() != 1 && slices.Contains(years, current) && slices.Contains(years, current-1) {
-		year = current
-	} else if len(defaults) != 0 {
-		year = defaults[0]
 	}
-
 	if requested := values.Get("compare"); requested != "" {
 		compare, err = strconv.ParseInt(requested, 10, 64)
 		if err != nil || !slices.Contains(years, compare) {
@@ -172,27 +167,15 @@ func selectTrendYears(years []int64, values url.Values, today time.Time) (year, 
 		if year == compare {
 			return 0, 0, errors.New("choose two different years")
 		}
-		if year == 0 {
-			return 0, 0, errors.New("choose an available sales year")
-		}
 		return year, compare, nil
 	}
-	if requested != "" {
-		if slices.Contains(years, year-1) {
-			return year, year - 1, nil
-		}
-		for _, candidate := range years {
-			if candidate != year {
-				return year, candidate, nil
-			}
-		}
-	} else if len(defaults) >= 2 {
-		if year == current && slices.Contains(defaults, current-1) {
-			return year, current - 1, nil
-		}
-		return year, defaults[1], nil
+	if slices.Contains(years, year-1) {
+		return year, year - 1, nil
 	}
-	return year, 0, nil
+	if year == years[0] {
+		return year, years[1], nil
+	}
+	return year, years[0], nil
 }
 
 // trendCutoff returns the requested calendar day, clamped to the end of the

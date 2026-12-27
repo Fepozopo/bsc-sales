@@ -44,7 +44,7 @@ func TestRevisedImport(t *testing.T) {
 		report.Comparison.Purchases != 2 || report.Comparison.Credits != 3 {
 		t.Fatalf("workbook preview = %+v, %v; want linkage %+v, two invoices and three credit memos", report, err, wantLinkage)
 	}
-	o.Target = Target{Path: path, Confirm: func(Report) bool { return true }}
+	o.Target = Target{Path: path, Confirm: func(Report) bool { return true }, NoCoverageChange: true}
 	report, err = Run(t.Context(), []string{first}, o)
 	if err != nil || !report.Committed || report.Linkage == nil || *report.Linkage != wantLinkage {
 		t.Fatalf("commit = %+v, %v; want linkage %+v", report, err, wantLinkage)
@@ -98,7 +98,7 @@ func TestRevisedImport(t *testing.T) {
 func TestLinkageRechecksEarlierCredits(t *testing.T) {
 	path, db := privateDatabase(t)
 	o := testOptions(t)
-	o.Target = Target{Path: path, Confirm: func(Report) bool { return true }}
+	o.Target = Target{Path: path, Confirm: func(Report) bool { return true }, NoCoverageChange: true}
 	credit := revisedLine("00012", "-50", "CM", "", "00011")
 	unapplied := revisedLine("00013", "-10", "CM", "", "")
 	earlier := workbook(t, "earlier.xlsx", [][]any{credit, unapplied})
@@ -166,7 +166,7 @@ func TestRevisedImportBlocksLegacyOverlap(t *testing.T) {
 
 	path, db := privateDatabase(t)
 	o.Baseline = nil
-	o.Target = Target{Path: path, Confirm: func(Report) bool { return true }}
+	o.Target = Target{Path: path, Confirm: func(Report) bool { return true }, NoCoverageChange: true}
 	report, err = Run(t.Context(), []string{legacy}, o)
 	if err != nil || !report.Committed {
 		t.Fatalf("legacy commit = %+v, %v; want one committed document", report, err)

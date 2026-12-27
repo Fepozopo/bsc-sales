@@ -58,16 +58,19 @@ type Issue struct {
 	Message string `json:"message"`
 }
 
-// Report summarizes the dry run. A nil Comparison means validation blocked comparison.
+// Report summarizes validation and the operator's proposed coverage decision.
+// A nil Comparison means validation blocked comparison.
 type Report struct {
-	Sheets     []Sheet        `json:"sheets"`
-	ErrorCount int            `json:"error_count"`
-	ErrorKinds map[string]int `json:"error_kinds,omitempty"`
-	Issues     []Issue        `json:"issues,omitempty"`
-	Comparison *Comparison    `json:"comparison,omitempty"`
-	History    *History       `json:"history,omitempty"`
-	Linkage    *Linkage       `json:"linkage,omitempty"`
-	Committed  bool           `json:"committed,omitempty"`
+	Sheets           []Sheet        `json:"sheets"`
+	ErrorCount       int            `json:"error_count"`
+	ErrorKinds       map[string]int `json:"error_kinds,omitempty"`
+	Issues           []Issue        `json:"issues,omitempty"`
+	Comparison       *Comparison    `json:"comparison,omitempty"`
+	History          *History       `json:"history,omitempty"`
+	Linkage          *Linkage       `json:"linkage,omitempty"`
+	Committed        bool           `json:"committed,omitempty"`
+	CompleteThrough  string         `json:"complete_through,omitempty"`
+	NoCoverageChange bool           `json:"no_coverage_change,omitempty"`
 }
 
 // History summarizes validated incoming identifiers and basic ship-to ZIP coverage.
@@ -115,9 +118,11 @@ func Run(ctx context.Context, paths []string, options Options) (report Report, e
 	if len(paths) == 0 {
 		return report, errors.New("at least one incoming workbook is required")
 	}
-	if err := options.validate(); err != nil {
+	if err := options.validate(started); err != nil {
 		return report, err
 	}
+	report.CompleteThrough = options.Target.CompleteThrough
+	report.NoCoverageChange = options.Target.NoCoverageChange
 	scratch, err := os.MkdirTemp(options.TempDir, "bsc-import-")
 	if err != nil {
 		return report, err
@@ -156,8 +161,18 @@ func Run(ctx context.Context, paths []string, options Options) (report Report, e
 	return report, err
 }
 
-// validate rejects unsupported scales and mapping keys before opening any files.
-func (o Options) validate() error {
+// validate checks the coverage choice, database, scales, and mapping before opening any files.
+func (o Options) validate(today time.Time) error {
+	through := o.Target.CompleteThrough
+	if (through != "" && o.Target.NoCoverageChange) || (o.Target.Confirm != nil && through == "" && !o.Target.NoCoverageChange) {
+		return errors.New("choose exactly one of -complete-through YYYY-MM-DD or -no-coverage-change when committing (previews may omit both)")
+	}
+	if through != "" {
+		date, err := time.Parse(time.DateOnly, through)
+		if err != nil || date.IsZero() || date.Year() < 1 || date.Format(time.DateOnly) != through || through > today.Format(time.DateOnly) {
+			return errors.New("-complete-through must be a valid YYYY-MM-DD date no later than today")
+		}
+	}
 	if o.Target.Path == "" && o.Target.Confirm != nil {
 		return errors.New("commit requires a migrated private database")
 	}

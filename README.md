@@ -71,7 +71,7 @@ go run ./cmd/manage-access -access-db .local/access.sqlite \
 - **Customer history** can be narrowed by ship-to address and inclusive dates. **Inactive customers** uses the latest purchase within the selected sales sources; credits, debit memos, and adjustments do not reset inactivity.
 - **Sales source** supports multiple selections from the account's available sources. Leaving all options unchecked shows all reportable documents the account can see. The selection carries across reports and map drill-downs and can only narrow access. Linked documents appear once each even if both sources are selected.
 - **Sales map** starts with a state overview shaded by mapped invoice count. A state shows 50 ZIPs at a time, ranked by invoice count, and a ZIP shows 50 invoices at a time. Paging the ZIP list or invoice list does not change the geographic totals. National totals still include invoices that cannot be mapped.
-- **Sales Trends** compares two visible years with a chart and exact monthly net sales, including credits and adjustments. Comparisons involving the current year end yesterday in the server’s local timezone and use the equivalent cutoff in the other year. The URL retains both years and any selected sales sources.
+- **Sales Trends** compares two visible years with a chart and exact monthly net sales, including credits and adjustments. It uses the latest confirmed invoice coverage date and matches partial-year cutoffs across both years. Until an import confirms coverage, the page explains that a confirmed date is needed before it can show a comparison. The URL retains both years and any selected sales sources.
 
 ## Server logs
 
@@ -147,14 +147,34 @@ Create a new private database outside the repository and apply the Goose migrati
 work="$(mktemp -d)"
 (umask 077; touch "$work/history.sqlite")
 goose -dir db/migrations -env=none sqlite3 "$work/history.sqlite" up
-go run ./cmd/import-sales -database "$work/history.sqlite" -commit data_exports/InvoiceDeail_CUSTOM-2021.xlsx
+go run ./cmd/import-sales -database "$work/history.sqlite" -commit -no-coverage-change data_exports/InvoiceDeail_CUSTOM-2021.xlsx
 ```
 
 The command prints the preview and waits for the exact word `commit`. It reuses the validated staging data, acquires SQLite's write lock, and checks for conflicts again. It skips unchanged documents and atomically commits new documents, signed totals, lines, verified links, source scopes, and the audit entry. Rechecking links also lets a credit inherit a newly imported invoice's source.
 
+The test import leaves the invoice coverage date unset. To add invoices to the database the server already uses, see [Update invoice data](#update-invoice-data).
+
 The importer preserves the original source and stores the effective source separately. `order_sales_sources` contains the reporting scopes for each document: `''` represents **(Blank)**, and no row means the document is held for review. For verified cross-source pairs, both source codes have access to both documents. Reporting checks this relation with `EXISTS` so documents count once.
 
 Use `-database` without `-commit` to compare read-only. A database target uses the schema's fixed 3/6/2 scales and cannot be combined with `-baseline`.
+
+## Update invoice data
+
+From the repository root, use the existing private reporting database you pass to the server’s `-database` flag. Substitute the path to your new data-only ERP export and the last day you can confirm invoice data is complete through.
+
+```sh
+db=".local/history.sqlite"
+export_file="/path/to/new-invoices.xlsx"
+through="YYYY-MM-DD"
+
+goose -dir db/migrations -env=none sqlite3 "$db" up
+go run ./cmd/import-sales -database "$db" "$export_file"
+go run ./cmd/import-sales -database "$db" -commit -complete-through "$through" "$export_file"
+```
+
+Review the read-only preview for new, unchanged, or conflicting invoices. The commit command previews the batch again and asks you to type `commit` before writing. If the export spans several workbooks, pass them together to both commands. Overlapping exports are fine when they include the complete set of lines for each invoice: unchanged invoices are skipped, and conflicting invoices block the batch.
+
+Every commit requires one coverage choice. Use `-complete-through` only when you can confirm the database covers the entire day. For a backfill or partial export that doesn’t establish coverage, replace `-complete-through "$through"` with `-no-coverage-change`. You can also replay an unchanged export to confirm coverage without adding invoices. Failed commits leave coverage unchanged, and an older date cannot move it backward.
 
 ## Refresh the Hot Sheet
 
@@ -169,7 +189,7 @@ The preview shows the Sage I/M date, SKU counts by product line, and additions/r
 
 Open **Hot Sheet** to download one assigned product line. Grants are `21 → 2021`, `ASC → ASC`, `BJP → BJP`, `BSC → BAS`, `GTG → GTG`, `OAT → OAT`, and `SM → SMD`. An all-sources grant includes all seven lines.
 
-The Hot Sheet shows the inventory snapshot date as the shared cutoff and assumes invoices have been imported through that date. MTO uses complete months from January 2021 through that cutoff. If the invoice import is delayed, the forecast may treat missing shipments as zero. MTO uses shipped units from `IN` invoices across the warehouse, including kit components; credit memos, debit memos, and adjustments do not supply shipment demand. **Proposed PO Units** is an Excel what-if input.
+The Hot Sheet shows one shared date when the inventory snapshot and confirmed invoice coverage agree, and both dates when they differ. MTO uses complete months from January 2021 through the earlier date. Before an invoice import confirms coverage, the Hot Sheet labels its assumption that invoices are current through the inventory snapshot date. MTO uses shipped units from `IN` invoices across the warehouse, including kit components; credit memos, debit memos, and adjustments do not supply shipment demand. **Proposed PO Units** is an Excel what-if input.
 
 ## Import salesperson names
 

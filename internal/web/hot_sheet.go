@@ -33,10 +33,11 @@ func canDownloadHotSheet(scope access.SalesScope, productLine string) bool {
 
 // hotSheetPage describes the snapshot and product lines available to the account.
 type hotSheetPage struct {
-	Header       headerData
-	HasGrant     bool
-	SnapshotDate string
-	ProductLines []string
+	Header         headerData
+	HasGrant       bool
+	SnapshotDate   string
+	InvoiceThrough string
+	ProductLines   []string
 }
 
 // hotSheet renders only product lines in the current snapshot and the current grant.
@@ -71,6 +72,14 @@ func (s site) hotSheet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	page.SnapshotDate = snapshot.ReportDate
+	invoiceThrough, err := confirmedInvoiceThrough(ctx, q)
+	if err != nil {
+		serverError(w, "get_invoice_coverage", err)
+		return
+	}
+	if !invoiceThrough.IsZero() {
+		page.InvoiceThrough = invoiceThrough.Format(time.DateOnly)
+	}
 	lines, err := q.ListInventoryProductLines(ctx)
 	if err != nil {
 		serverError(w, "list_inventory_product_lines", err)
@@ -119,7 +128,8 @@ func (s site) downloadHotSheet(w http.ResponseWriter, r *http.Request) {
 }
 
 // hotSheetInput loads the selected line's inventory and aggregated demand in one
-// SQLite read snapshot, using the inventory report date as the shared cutoff.
+// SQLite read snapshot, using the earlier of the inventory and invoice dates
+// for demand. Until invoice coverage is confirmed, use the inventory date.
 // It releases the read transaction before formatting to avoid retaining WAL pages.
 func (s site) hotSheetInput(ctx context.Context, line string) (hotsheet.Input, error) {
 	var input hotsheet.Input
@@ -144,7 +154,15 @@ func (s site) hotSheetInput(ctx context.Context, line string) (hotsheet.Input, e
 	if len(input.Items) == 0 {
 		return input, sql.ErrNoRows
 	}
-	first, before := hotsheet.InvoiceMonths(input.AsOf)
+	invoiceThrough, err := confirmedInvoiceThrough(ctx, q)
+	if err != nil {
+		return input, err
+	}
+	input.DemandThrough = input.AsOf
+	if !invoiceThrough.IsZero() && invoiceThrough.Before(input.AsOf) {
+		input.DemandThrough = invoiceThrough
+	}
+	first, before := hotsheet.InvoiceMonths(input.DemandThrough)
 	if first.Before(before) {
 		input.Demand, err = q.ListMonthlyInventoryDemand(ctx, salesdb.ListMonthlyInventoryDemandParams{
 			ProductLine: line, DateFrom: first.Format(time.DateOnly), DateBefore: before.Format(time.DateOnly),

@@ -36,6 +36,14 @@ func run() int {
 	flag.StringVar(&o.TempDir, "temp-dir", "", "parent directory for private scratch files (default: system temp)")
 	flag.StringVar(&o.Target.Path, "database", "", "migrated private SQLite database for overlap checks")
 	flag.BoolVar(&commit, "commit", false, "after the dry run, prompt before inserting into -database")
+	flag.Func("complete-through", "confirm invoice data is complete through this date (YYYY-MM-DD)", func(value string) error {
+		if value == "" {
+			return fmt.Errorf("expected YYYY-MM-DD")
+		}
+		o.Target.CompleteThrough = value
+		return nil
+	})
+	flag.BoolVar(&o.Target.NoCoverageChange, "no-coverage-change", false, "commit without confirming a new invoice coverage date")
 	flag.IntVar(&o.QuantityScale, "quantity-scale", importer.QuantityScale, "stored decimal places for shipped quantities")
 	flag.IntVar(&o.PriceScale, "price-scale", importer.PriceScale, "stored decimal places for unit prices")
 	flag.IntVar(&o.AmountScale, "amount-scale", importer.AmountScale, "stored decimal places for extension amounts")

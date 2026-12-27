@@ -226,6 +226,22 @@ func (q *Queries) GetCustomerHistorySummary(ctx context.Context, arg GetCustomer
 	return i, err
 }
 
+const getInvoiceCoverage = `-- name: GetInvoiceCoverage :one
+SELECT CAST(complete_through AS TEXT) AS complete_through
+FROM import_batches
+WHERE status = 'committed' AND complete_through IS NOT NULL
+ORDER BY complete_through DESC
+LIMIT 1
+`
+
+// Backfills and failed attempts cannot move the confirmed cutoff backwards.
+func (q *Queries) GetInvoiceCoverage(ctx context.Context) (string, error) {
+	row := q.db.QueryRowContext(ctx, getInvoiceCoverage)
+	var complete_through string
+	err := row.Scan(&complete_through)
+	return complete_through, err
+}
+
 const getSalesperson = `-- name: GetSalesperson :one
 SELECT s.salesperson_no, s.name
 FROM salespeople s
@@ -857,17 +873,23 @@ func (q *Queries) ListSalesSources(ctx context.Context, salesSources string) ([]
 const listSalesYears = `-- name: ListSalesYears :many
 SELECT DISTINCT CAST(substr(o.invoice_date, 1, 4) AS INTEGER) AS invoice_year
 FROM orders o
-WHERE EXISTS (
+WHERE o.invoice_date <= CAST(?1 AS TEXT)
+AND EXISTS (
     SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = o.order_id
-    AND (CAST(?1 AS TEXT) = 'null'
-         OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(?1, ''))))
+    AND (CAST(?2 AS TEXT) = 'null'
+         OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(?2, ''))))
 )
 ORDER BY invoice_year DESC
 `
 
-// Offer years based on the account grant, independent of the report filter.
-func (q *Queries) ListSalesYears(ctx context.Context, salesSources string) ([]int64, error) {
-	rows, err := q.db.QueryContext(ctx, listSalesYears, salesSources)
+type ListSalesYearsParams struct {
+	ThroughDate  string
+	SalesSources string
+}
+
+// Offer years with invoices within the account grant and confirmed coverage.
+func (q *Queries) ListSalesYears(ctx context.Context, arg ListSalesYearsParams) ([]int64, error) {
+	rows, err := q.db.QueryContext(ctx, listSalesYears, arg.ThroughDate, arg.SalesSources)
 	if err != nil {
 		return nil, err
 	}

@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"database/sql"
 	"html"
 	"net/http"
 	"net/http/httptest"
@@ -17,27 +18,23 @@ import (
 // TestTrendYearSelection verifies calendar defaults and explicit year choices.
 func TestTrendYearSelection(t *testing.T) {
 	for _, tc := range []struct {
-		name, date, query string
-		years             []int64
-		year, compare     int64
+		name, query   string
+		years         []int64
+		year, compare int64
 	}{
-		{"current and preceding", "2028-03-01", "", []int64{2029, 2028, 2027, 2026}, 2028, 2027},
-		{"January 1 skips current", "2028-01-01", "", []int64{2028, 2026, 2024}, 2026, 2024},
-		{"January 1 without two completed years", "2028-01-01", "", []int64{2028, 2026}, 2026, 0},
-		{"missing default", "2028-03-01", "", []int64{2026, 2024, 2022}, 2026, 2024},
-		{"missing prior year", "2028-03-01", "", []int64{2028, 2026, 2024}, 2028, 2026},
-		{"URL without comparison", "2028-03-01", "year=2026", []int64{2028, 2027, 2026, 2025}, 2026, 2025},
-		{"URL without comparison or prior year", "2028-03-01", "year=2024", []int64{2028, 2026, 2024}, 2024, 2028},
-		{"keep explicit baseline", "2028-03-01", "year=2026&compare=2028", []int64{2028, 2027, 2026, 2025}, 2026, 2028},
-		{"explicit selection in either order", "2028-03-01", "year=2024&compare=2028", []int64{2028, 2026, 2024}, 2024, 2028},
+		{"newest and preceding", "", []int64{2028, 2027, 2026}, 2028, 2027},
+		{"missing prior year", "", []int64{2028, 2026, 2024}, 2028, 2026},
+		{"URL without comparison", "year=2026", []int64{2028, 2027, 2026, 2025}, 2026, 2025},
+		{"URL without comparison or prior year", "year=2024", []int64{2028, 2026, 2024}, 2024, 2028},
+		{"keep explicit baseline", "year=2026&compare=2028", []int64{2028, 2027, 2026, 2025}, 2026, 2028},
+		{"explicit selection in either order", "year=2024&compare=2028", []int64{2028, 2026, 2024}, 2024, 2028},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			today, _ := time.Parse(time.DateOnly, tc.date)
 			values, _ := url.ParseQuery(tc.query)
-			year, compare, err := selectTrendYears(tc.years, values, today)
+			year, compare, err := selectTrendYears(tc.years, values)
 			if err != nil || year != tc.year || compare != tc.compare {
-				t.Fatalf("years %v on %s with %q: got (%d, %d, %v), want (%d, %d, nil)",
-					tc.years, tc.date, tc.query, year, compare, err, tc.year, tc.compare)
+				t.Fatalf("years %v with %q: got (%d, %d, %v), want (%d, %d, nil)",
+					tc.years, tc.query, year, compare, err, tc.year, tc.compare)
 			}
 		})
 	}
@@ -81,26 +78,43 @@ func TestSalesTrends(t *testing.T) {
 		       (28, 'T028', '2029-01-01', '00042', 'Juniper Paper Co.', '007', 1, '', 'purchase', 'IN', 123400);
 		INSERT INTO order_sales_sources VALUES
 		       (21, 'NORTH'), (21, 'DIRECT'), (22, 'DIRECT'), (23, 'NORTH'), (24, 'NORTH'),
-		       (25, 'NORTH'), (26, 'NORTH'), (27, 'PRIVATE');
+		       (25, 'NORTH'), (26, 'NORTH'), (27, 'PRIVATE'), (28, 'NORTH');
 	`); err != nil {
 		t.Fatal(err)
 	}
-	report := site{db: db, queries: salesdb.New(db)}
+	reports := NewHandler(db)
 	account := access.Account{Scope: access.SalesScope{Sources: []string{"NORTH", "DIRECT", ""}}}
-	today := time.Date(2028, time.March, 1, 23, 0, 0, 0, time.FixedZone("reporting", -8*60*60))
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx := context.WithValue(r.Context(), reportAccountKey{}, account)
-		if r.URL.Path == "/sales-trends" {
-			report.salesTrends(w, r.WithContext(ctx), today)
-		} else {
-			NewHandler(db).ServeHTTP(w, r.WithContext(ctx))
-		}
+		reports.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), reportAccountKey{}, account)))
 	})
 
 	const path = "/sales-trends?year=2028&compare=2026"
 	const sources = "&source=NORTH&source=DIRECT"
+	unconfirmed := getPage(t, handler, path+sources, http.StatusOK)
+	requireText(t, unconfirmed, "Invoice coverage hasn’t been confirmed yet")
+	excludeText(t, unconfirmed, "assumed through", "<h2>Monthly net sales</h2>")
+
+	recordFixtureCoverage(t, db, "2026-12-31")
+	getPage(t, handler, path+sources, http.StatusBadRequest)
+	full := getPage(t, handler, "/sales-trends?year=2026&compare=2024", http.StatusOK)
+	requireText(t, full, "Invoice data through: <strong>Dec 31, 2026</strong>", "<h2>Full calendar years</h2>")
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/sales-trends?source=NORTH", nil))
+	if location := recorder.Header().Get("Location"); recorder.Code != http.StatusFound ||
+		location != "/sales-trends?compare=2024&source=NORTH&year=2026" {
+		t.Fatalf("default within coverage: got status %d and location %q", recorder.Code, location)
+	}
+
+	recordFixtureCoverage(t, db, "2028-02-15")
+	partial := getPage(t, handler, path+sources, http.StatusOK)
+	requireText(t, partial, "Invoice data through: <strong>Feb 15, 2028</strong>", "<h2>Year to date</h2>",
+		`datetime="2028-02-15"`, `datetime="2026-02-15"`, "<dd>$60.00</dd>", "Partial")
+	excludeText(t, partial, "$777.00", "$40.00", "assumed")
+
+	recordFixtureCoverage(t, db, "2028-02-29")
 	body := html.UnescapeString(getPage(t, handler, path+sources, http.StatusOK))
-	requireText(t, body, "<h2>Year to date</h2>", `datetime="2028-02-29"`, `datetime="2026-02-28"`,
+	requireText(t, body, "Invoice data through: <strong>Feb 29, 2028</strong>",
+		"<h2>Year to date</h2>", `datetime="2028-02-29"`, `datetime="2026-02-28"`,
 		"<dd>$50.00</dd>", "<dd>$40.00</dd>", "<dd>$10.00 <small>(+25.0%)</small></dd>",
 		`<option value="2028" selected>2028</option>`, `<option value="2026" selected>2026</option>`)
 	excludeText(t, body, "2027", "2029", "PRIVATE", "$777.00", "$888.00", "Partial")
@@ -148,17 +162,16 @@ func TestSalesTrends(t *testing.T) {
 	requireText(t, body, "<h2>Full calendar years</h2>", `datetime="2026-12-31"`, `datetime="2024-12-31"`,
 		"<dd>$1,218.00</dd>", "<dd>$45.00</dd>")
 
-	today = time.Date(2028, time.February, 15, 0, 0, 0, 0, time.UTC)
-	body = getPage(t, handler, path, http.StatusOK)
-	requireText(t, body, `datetime="2028-02-14"`, `datetime="2026-02-14"`, "$0.00 <small>Partial</small>")
-	excludeText(t, body, "%)</small>")
+}
 
-	today = time.Date(2028, time.January, 1, 0, 0, 0, 0, time.UTC)
-	requireText(t, getPage(t, handler, path, http.StatusOK), "Year to date", "no elapsed days on January 1")
-	recorder := httptest.NewRecorder()
-	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/sales-trends?source=NORTH", nil))
-	if location := recorder.Header().Get("Location"); recorder.Code != http.StatusFound ||
-		location != "/sales-trends?compare=2024&source=NORTH&year=2026" {
-		t.Fatalf("January 1 default: got status %d and location %q", recorder.Code, location)
+// recordFixtureCoverage adds a successful import assertion for report fixtures.
+func recordFixtureCoverage(t *testing.T, db *sql.DB, date string) {
+	t.Helper()
+	if _, err := db.ExecContext(t.Context(), `
+		INSERT INTO import_batches (operator, started_at, completed_at, sources, status,
+		                            new_invoices, unchanged_invoices, conflicting_invoices, complete_through)
+		VALUES ('fixture', 'start', 'end', '[]', 'committed', 0, 0, 0, ?)
+	`, date); err != nil {
+		t.Fatal(err)
 	}
 }

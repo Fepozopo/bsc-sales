@@ -118,9 +118,7 @@ func NewHandler(db *sql.DB) http.Handler {
 	mux.HandleFunc("GET /hot-sheet.js", func(w http.ResponseWriter, r *http.Request) {
 		http.ServeFileFS(w, r, assets, "hot-sheet.js")
 	})
-	mux.HandleFunc("GET /sales-trends", func(w http.ResponseWriter, r *http.Request) {
-		s.salesTrends(w, r, time.Now())
-	})
+	mux.HandleFunc("GET /sales-trends", s.salesTrends)
 	mux.HandleFunc("GET /sales-trends.js", func(w http.ResponseWriter, r *http.Request) {
 		http.ServeFileFS(w, r, assets, "sales-trends.js")
 	})

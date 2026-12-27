@@ -15,6 +15,7 @@ import (
 func TestReportAccess(t *testing.T) {
 	ctx := t.Context()
 	db := testDB(t)
+	recordFixtureCoverage(t, db, "2026-12-31")
 	// A held document shares an invoice number and address with a visible order.
 	if _, err := db.ExecContext(ctx, `
 INSERT INTO orders (invoice_no, erp_invoice_type, invoice_date, customer_no, bill_to_name,

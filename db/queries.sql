@@ -91,11 +91,20 @@ WHERE (CAST(sqlc.arg(date_from) AS TEXT) = '' OR o.invoice_date >= sqlc.arg(date
   )
 GROUP BY a.address_id;
 
+-- name: GetInvoiceCoverage :one
+-- Backfills and failed attempts cannot move the confirmed cutoff backwards.
+SELECT CAST(complete_through AS TEXT) AS complete_through
+FROM import_batches
+WHERE status = 'committed' AND complete_through IS NOT NULL
+ORDER BY complete_through DESC
+LIMIT 1;
+
 -- name: ListSalesYears :many
--- Offer years based on the account grant, independent of the report filter.
+-- Offer years with invoices within the account grant and confirmed coverage.
 SELECT DISTINCT CAST(substr(o.invoice_date, 1, 4) AS INTEGER) AS invoice_year
 FROM orders o
-WHERE EXISTS (
+WHERE o.invoice_date <= CAST(sqlc.arg(through_date) AS TEXT)
+AND EXISTS (
     SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = o.order_id
     AND (CAST(sqlc.arg(sales_sources) AS TEXT) = 'null'
          OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(sqlc.arg(sales_sources), ''))))

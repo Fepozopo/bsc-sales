@@ -18,6 +18,7 @@ type ImportBatch struct {
 	NewInvoices         int64
 	UnchangedInvoices   int64
 	ConflictingInvoices int64
+	CompleteThrough     sql.NullString
 }
 
 type InventorySnapshot struct {

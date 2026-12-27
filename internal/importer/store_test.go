@@ -5,7 +5,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/Fepozopo/bsc-sales/internal/salesdb"
 )
 
 // TestImportMigrationBackfillsExistingOrders verifies a pre-import invoice's
@@ -82,7 +85,7 @@ func rowCount(t *testing.T, db *sql.DB, query string) int {
 }
 
 // TestCommitPreviewAndRepeat verifies that preview is read-only, confirmation
-// consumes the validated snapshot, and importing a reordered overlap is a no-op.
+// consumes the validated snapshot, and an unchanged batch can advance coverage.
 func TestCommitPreviewAndRepeat(t *testing.T) {
 	path, db := privateDatabase(t)
 	credit := fixtureLine("0001", "0005", "-2.50")
@@ -100,6 +103,7 @@ func TestCommitPreviewAndRepeat(t *testing.T) {
 		t.Fatalf("preview = %+v, %v; expected two new invoices and no database changes", report, err)
 	}
 	o.Target.Confirm = func(Report) bool { return false }
+	o.Target.CompleteThrough = "2024-01-31"
 	report, err = Run(t.Context(), []string{first}, o)
 	if err != nil || report.Committed || rowCount(t, db, "SELECT COUNT(*) FROM import_batches") != 0 {
 		t.Fatalf("declined preview = %+v, %v; expected no committed or audited attempt", report, err)
@@ -109,7 +113,7 @@ func TestCommitPreviewAndRepeat(t *testing.T) {
 		if err := os.WriteFile(first, []byte("replacement"), 0600); err != nil {
 			t.Fatal(err)
 		}
-		return preview.Comparison.New == 2
+		return preview.Comparison.New == 2 && preview.CompleteThrough == "2024-01-31"
 	}
 	report, err = Run(t.Context(), []string{first}, o)
 	if err != nil || !report.Committed || report.Comparison.New != 2 {
@@ -124,12 +128,55 @@ func TestCommitPreviewAndRepeat(t *testing.T) {
 		t.Fatalf("matched %d/2 imported invoice headers", got)
 	}
 	o.Target.Confirm = func(Report) bool { return true }
+	o.Target.CompleteThrough = "2024-02-02"
 	report, err = Run(t.Context(), []string{reordered}, o)
 	if err != nil || !report.Committed || report.Comparison.Unchanged != 2 ||
 		rowCount(t, db, "SELECT COUNT(*) FROM order_lines") != 3 ||
 		rowCount(t, db, "SELECT COUNT(*) FROM order_lines WHERE unit_price = 2375123") != 2 ||
 		rowCount(t, db, "SELECT COUNT(*) FROM import_batches WHERE status = 'committed' AND operator <> ''") != 2 {
 		t.Fatalf("repeat = %+v, %v; expected unchanged invoices and exactly three original lines", report, err)
+	}
+	queries := salesdb.New(db)
+	for _, target := range []Target{
+		{Path: path, Confirm: o.Target.Confirm, CompleteThrough: "2024-01-20"},
+		{Path: path, Confirm: o.Target.Confirm, NoCoverageChange: true},
+	} {
+		o.Target = target
+		report, err := Run(t.Context(), []string{reordered}, o)
+		if err != nil || !report.Committed {
+			t.Fatalf("overlap = %+v, %v; expected successful commit", report, err)
+		}
+		date, err := queries.GetInvoiceCoverage(t.Context())
+		if err != nil || date != "2024-02-02" {
+			t.Fatalf("invoice coverage = %q, %v; want 2024-02-02", date, err)
+		}
+	}
+}
+
+// TestCommitRequiresCoverageChoice verifies that missing, conflicting, invalid,
+// and future coverage decisions are rejected before staging.
+func TestCommitRequiresCoverageChoice(t *testing.T) {
+	path, _ := privateDatabase(t)
+	for _, tc := range []struct {
+		name, through, message string
+		noChange               bool
+	}{
+		{name: "missing", message: "choose exactly one"},
+		{name: "both", through: "2024-01-31", noChange: true, message: "choose exactly one"},
+		{name: "invalid", through: "2024-02-30", message: "valid YYYY-MM-DD"},
+		{name: "future", through: "9999-12-31", message: "no later than today"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o := testOptions(t)
+			o.Target = Target{Path: path, Confirm: func(Report) bool {
+				t.Error("invalid coverage reached confirmation")
+				return false
+			}, CompleteThrough: tc.through, NoCoverageChange: tc.noChange}
+			_, err := Run(t.Context(), []string{"not-read.xlsx"}, o)
+			if err == nil || !strings.Contains(err.Error(), tc.message) {
+				t.Fatalf("commit error = %v; want %q", err, tc.message)
+			}
+		})
 	}
 }
 
@@ -141,8 +188,10 @@ func TestCommitRechecksConflicts(t *testing.T) {
 	fast := workbook(t, "fast.xlsx", [][]any{fixtureLine("0001", "A", "6")})
 	o := testOptions(t)
 	o.Target.Path = path
+	o.Target.CompleteThrough = "2024-05-02"
 	o.Target.Confirm = func(preview Report) bool {
 		other := o
+		other.Target.CompleteThrough = "2024-05-01"
 		other.Target.Confirm = func(Report) bool { return true }
 		r, err := Run(t.Context(), []string{fast}, other)
 		if err != nil || !r.Committed {
@@ -155,6 +204,10 @@ func TestCommitRechecksConflicts(t *testing.T) {
 		rowCount(t, db, "SELECT COUNT(*) FROM orders") != 1 ||
 		rowCount(t, db, "SELECT COUNT(*) FROM import_batches WHERE status = 'conflict'") != 1 {
 		t.Fatalf("commit after concurrent change = %+v, %v; expected a recorded conflict and no partial inserts", report, err)
+	}
+	date, err := salesdb.New(db).GetInvoiceCoverage(t.Context())
+	if err != nil || date != "2024-05-01" {
+		t.Fatalf("coverage after conflict = %q, %v; want 2024-05-01", date, err)
 	}
 }
 
@@ -171,7 +224,7 @@ func TestCommitRollsBackLineFailure(t *testing.T) {
 	}
 	input := workbook(t, "input.xlsx", [][]any{fixtureLine("0001", "A", "5")})
 	o := testOptions(t)
-	o.Target = Target{Path: path, Confirm: func(Report) bool { return true }}
+	o.Target = Target{Path: path, Confirm: func(Report) bool { return true }, CompleteThrough: "2024-05-02"}
 	report, err := Run(t.Context(), []string{input}, o)
 	if err == nil || report.Committed {
 		t.Fatalf("commit = %+v, %v; expected a write failure", report, err)
@@ -182,7 +235,7 @@ func TestCommitRollsBackLineFailure(t *testing.T) {
 	`); got != 0 {
 		t.Fatalf("%d invoice-related rows persisted after rollback", got)
 	}
-	if got := rowCount(t, db, "SELECT COUNT(*) FROM import_batches WHERE status = 'failed'"); got != 1 {
+	if got := rowCount(t, db, "SELECT COUNT(*) FROM import_batches WHERE status = 'failed' AND complete_through IS NULL"); got != 1 {
 		t.Fatalf("got %d failed audit rows, want 1", got)
 	}
 }

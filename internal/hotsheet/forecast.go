@@ -18,11 +18,11 @@ const (
 )
 
 // InvoiceMonths returns the inclusive 2021 baseline and the exclusive upper
-// bound for complete months through the shared inventory and invoice date.
-// Taking the month of the following day includes a month ending on asOf.
-func InvoiceMonths(asOf time.Time) (time.Time, time.Time) {
+// bound for complete months through the demand cutoff. The month of the
+// following day includes a month ending on through.
+func InvoiceMonths(through time.Time) (time.Time, time.Time) {
 	first := time.Date(2021, time.January, 1, 0, 0, 0, 0, time.UTC)
-	return first, monthStart(asOf.AddDate(0, 0, 1))
+	return first, monthStart(through.AddDate(0, 0, 1))
 }
 
 // monthStart gives the UTC calendar-month boundary for a date.

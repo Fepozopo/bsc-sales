@@ -57,7 +57,7 @@ func TestSeasonalHistory(t *testing.T) {
 // PO formulas. Two 31-unit months give one unit a day in July and August.
 func TestWorkbookScenario(t *testing.T) {
 	input := Input{
-		AsOf: day(t, "2026-06-30"),
+		AsOf: day(t, "2026-06-30"), DemandThrough: day(t, "2026-06-30"),
 		Items: []salesdb.SkuInventory{
 			{Sku: "001", OnPo: 10000, SoldYtd: 9000, IssuedYtd: -1000, Upc: "001234", SalesYtd: 333},
 			{Sku: "Depleted"},

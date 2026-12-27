@@ -13,10 +13,13 @@ import (
 )
 
 // Target selects a migrated private database. Confirm, when provided, receives
-// the dry-run report and approves committing the exact staged batch.
+// the dry-run report and approves committing the exact staged batch. A commit
+// requires either a CompleteThrough date or an explicit NoCoverageChange.
 type Target struct {
-	Path    string
-	Confirm func(Report) bool
+	Path             string
+	Confirm          func(Report) bool
+	CompleteThrough  string
+	NoCoverageChange bool
 }
 
 // auditSource records the input's file, sheet, and reviewed mapping without cell data.
@@ -198,7 +201,10 @@ func commitTarget(ctx context.Context, db *sql.DB, report *Report, started time.
 		sources = append(sources, auditSource{sheet.File, sheet.Name, sheet.ValueColumns})
 	}
 	sourceJSON, _ := json.Marshal(sources)
-	audit := batchAudit{operator: operator.Username, started: started, sources: string(sourceJSON)}
+	audit := batchAudit{
+		operator: operator.Username, started: started, sources: string(sourceJSON),
+		completeThrough: report.CompleteThrough,
+	}
 	err = writeInvoices(ctx, db, report, audit)
 	if err != nil {
 		return errors.Join(err, audit.record(context.WithoutCancel(ctx), db, "failed", *report.Comparison))
@@ -253,21 +259,28 @@ type auditWriter interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
 }
 
-// batchAudit identifies an approved local run and the staged source manifest.
+// batchAudit identifies the operator, staged source manifest, and coverage assertion.
 type batchAudit struct {
-	operator string
-	started  time.Time
-	sources  string
+	operator        string
+	started         time.Time
+	sources         string
+	completeThrough string
 }
 
-// record stores the operator, timestamps, reviewed mapping, and outcome counts.
+// record stores the operator, timestamps, mapping and counts. Only a committed
+// audit row can carry a coverage date.
 func (a batchAudit) record(ctx context.Context, db auditWriter, status string, c Comparison) error {
+	var coverage string
+	if status == "committed" {
+		coverage = a.completeThrough
+	}
 	_, err := db.ExecContext(ctx, `
 		INSERT INTO import_batches (
-			operator, started_at, completed_at, sources, status, new_invoices, unchanged_invoices, conflicting_invoices
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+			operator, started_at, completed_at, sources, status, new_invoices, unchanged_invoices,
+			conflicting_invoices, complete_through
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''))
 	`, a.operator, a.started.UTC().Format(time.RFC3339Nano), time.Now().UTC().Format(time.RFC3339Nano),
-		a.sources, status, c.New, c.Unchanged, c.Conflicting)
+		a.sources, status, c.New, c.Unchanged, c.Conflicting, coverage)
 	return err
 }
 

@@ -121,6 +121,33 @@ func TestHotSheetAccess(t *testing.T) {
 	if err != nil || parseErr != nil || math.Abs(demand-160) > 1e-9 {
 		t.Fatalf("12-month demand = %q, %v; want 160", value, err)
 	}
+
+	// A missed invoice refresh must shorten forecast history without changing
+	// the inventory snapshot or reporting a second month of zero shipments.
+	recordFixtureCoverage(t, db, "2026-01-31")
+	body = get("/hot-sheet", true, http.StatusOK).Body.String()
+	requireText(t, body, "Inventory snapshot: <strong>2026-04-15</strong>", "Invoice history through: <strong>2026-01-31</strong>")
+	checkHistoryMonths := func(want string) {
+		t.Helper()
+		book, err := excelize.OpenReader(get(download+"BAS", true, http.StatusOK).Body, excelize.Options{RawCellValue: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = book.Close() }()
+		if got, err := book.GetCellValue("MTO", "L2"); err != nil || got != want {
+			t.Fatalf("forecast history months = %q, %v; want %s", got, err, want)
+		}
+	}
+	checkHistoryMonths("1")
+	recordFixtureCoverage(t, db, "2026-04-15")
+	body = get("/hot-sheet", true, http.StatusOK).Body.String()
+	requireText(t, body, "Inventory and invoice history through: <strong>2026-04-15</strong>")
+	excludeText(t, body, "assumed")
+	recordFixtureCoverage(t, db, "2026-04-30")
+	body = get("/hot-sheet", true, http.StatusOK).Body.String()
+	requireText(t, body, "Inventory snapshot: <strong>2026-04-15</strong>", "Invoice history through: <strong>2026-04-30</strong>")
+	checkHistoryMonths("3")
+
 	grant(access.SalesScope{All: true})
 	get(download+"NON", true, http.StatusNotFound)
 	get(download+"ASC", true, http.StatusOK)
