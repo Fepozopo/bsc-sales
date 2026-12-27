@@ -16,6 +16,27 @@ FROM sku_inventory i
 CROSS JOIN inventory_snapshot s
 WHERE i.sku = sqlc.arg(sku) AND s.id = 1;
 
+-- name: SearchInventoryItems :many
+-- Scope matches and their count to the product lines allowed by the account.
+-- Treat the search as literal text and show exact SKU or UPC matches first.
+WITH matches AS (
+    SELECT i.sku, i.description, i.upc,
+           CASE WHEN i.sku = NULLIF(CAST(sqlc.arg(search) AS TEXT), '')
+                     OR i.upc = NULLIF(sqlc.arg(search), '') THEN 0 ELSE 1 END AS match_rank
+    FROM sku_inventory i
+    CROSS JOIN inventory_snapshot s
+    WHERE s.id = 1
+      AND i.product_line IN (SELECT value FROM json_each(CAST(sqlc.arg(product_lines) AS TEXT)))
+      AND (CAST(sqlc.arg(search) AS TEXT) = ''
+           OR instr(lower(i.sku), lower(sqlc.arg(search))) > 0
+           OR instr(lower(i.description), lower(sqlc.arg(search))) > 0
+           OR instr(i.upc, sqlc.arg(search)) > 0)
+)
+SELECT sku, description, upc, COUNT(*) OVER () AS match_count
+FROM matches
+ORDER BY match_rank, sku
+LIMIT sqlc.arg(page_size) OFFSET sqlc.arg(page_offset);
+
 -- name: ListMonthlyInventoryDemand :many
 -- Warehouse demand spans all sales sources. QuantityShipped already includes
 -- kit components. Sage reports returned quantities separately from sold units,

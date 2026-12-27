@@ -26,6 +26,14 @@ func TestHome(t *testing.T) {
 	requireText(t, body, `method="get" action="/invoices"`, `name="q"`,
 		`href="/invoices"`, `href="/inactive-customers"`, `href="/sales-map"`, `href="/sales-trends"`)
 	excludeText(t, body, "<table>")
+	nav := strings.SplitN(body, `<nav class="main-nav" aria-label="Main navigation">`, 2)
+	cards := strings.SplitN(body, `<div class="report-cards">`, 2)
+	if len(nav) != 2 || !strings.HasPrefix(strings.TrimSpace(nav[1]), `<a href="/items">Items</a>`) {
+		t.Error("Items should be first in the main navigation")
+	}
+	if len(cards) != 2 || !strings.HasPrefix(strings.TrimSpace(cards[1]), `<a class="panel" href="/items">`) {
+		t.Error("Items should be first in Browse reports")
+	}
 
 	const query = "q=000101&source=NORTH&source="
 	response := httptest.NewRecorder()
@@ -526,6 +534,46 @@ func TestCustomerSKUFilter(t *testing.T) {
 	requireText(t, body, "Matching item sales <strong>$60.00</strong>", "/invoices/000104", "/invoices/000105")
 	body = getPage(t, site, "/customers/00042?sku=PAD", http.StatusOK)
 	requireText(t, body, "No invoices match", "No items match")
+}
+
+// TestItemSearch checks the catalog search fields, item links, and account visibility.
+func TestItemSearch(t *testing.T) {
+	db := testDB(t)
+	if _, err := db.ExecContext(t.Context(), `
+		INSERT INTO inventory_snapshot VALUES (1, '2026-05-15', '2026-05-16T00:00:00Z', 'snapshot.xlsx', 53, 3);
+		INSERT INTO sku_inventory VALUES
+		  ('BOX/02', 'BAS', '', '', 'Blue Gift Box', '', '0012345', '', '', '', 0, 1000, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+		  ('SECRET-1', 'ASC', '', '', 'Secret Gift Box', '', '0012346', '', '', '', 0, 1000, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+		  ('HIDDEN-1', 'NON', '', '', 'Unmapped Gift Box', '', '0012347', '', '', '', 0, 1000, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+		WITH RECURSIVE items(n) AS (VALUES (1) UNION ALL SELECT n+1 FROM items WHERE n < 50)
+		INSERT INTO sku_inventory
+		SELECT printf('WRAP-%02d', n), 'BAS', '', '', 'Gift wrap', '', '', '', '', '', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+		FROM items;
+	`); err != nil {
+		t.Fatalf("seed item search: %v", err)
+	}
+	reports := NewHandler(db)
+	account := access.Account{Scope: access.SalesScope{Sources: []string{"BSC"}}}
+	scoped := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		serveAccountReports(w, r, reports, account)
+	})
+	body := getPage(t, scoped, "/items", http.StatusOK)
+	requireText(t, body, `<h1>Items</h1>`, "Showing 1–50 of 51")
+	excludeText(t, body, "Secret Gift Box", "Unmapped Gift Box", "WRAP-50")
+
+	body = getPage(t, scoped, "/items?q=gift&page=2", http.StatusOK)
+	requireText(t, body, "Showing 51–51 of 51", "WRAP-50", `href="/items?q=gift" rel="prev"`)
+	for _, query := range []string{"box%2F02", "+gIfT+bOx+", "0012345"} {
+		body := getPage(t, scoped, "/items?q="+query+"&source=ASC", http.StatusOK)
+		const itemURL = "/items?sku=BOX%2F02&source=ASC"
+		requireText(t, html.UnescapeString(body), `href="`+itemURL+`">BOX/02</a>`, "Blue Gift Box", "0012345")
+		excludeText(t, body, "SECRET-1", "0012346")
+		requireText(t, getPage(t, scoped, itemURL, http.StatusOK), "<h1>Item BOX/02</h1>", "<dt>On hand</dt><dd>1</dd>")
+	}
+	body = getPage(t, scoped, "/items?q=SECRET-1&source=ASC", http.StatusOK)
+	requireText(t, body, "No items match")
+	excludeText(t, body, "Secret Gift Box", "0012346")
+	requireText(t, getPage(t, reports, "/items", http.StatusOK), "No inventory items are available")
 }
 
 // TestItemDetails checks invoice links, the separation of item details and stock

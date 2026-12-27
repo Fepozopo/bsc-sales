@@ -1,0 +1,45 @@
+{{template "header" .Header}}
+<div class="page-intro">
+  <h1>Items</h1>
+  <p class="muted">Browse items from the latest inventory snapshot.</p>
+</div>
+
+<form class="panel filters" method="get" action="/items" role="search" aria-label="Item search">
+  {{range .Header.Sources}}<input type="hidden" name="source" value="{{.}}">{{end}}
+  <label class="wide">Item code (SKU), description, or UPC
+    <input type="search" name="q" value="{{.Search}}" placeholder="e.g. PAD-01">
+  </label>
+  <div class="form-actions wide">
+    <button type="submit">Search</button>
+    {{if .Search}}<a href="{{.Header.Sources.URL "/items"}}">Clear search</a>{{end}}
+  </div>
+</form>
+
+<section aria-labelledby="item-results">
+  <h2 id="item-results">Results</h2>
+  {{if .Items}}
+  {{template "pagination" .Pager}}
+  <div class="table-frame" tabindex="0" role="region" aria-label="Item results">
+    <table>
+      <thead>
+        <tr><th scope="col">Item code (SKU)</th><th scope="col">Description</th><th scope="col">UPC</th></tr>
+      </thead>
+      <tbody>
+        {{range .Items}}
+        <tr>
+          <td><a href="{{$.Header.Sources.ItemURL .Sku}}">{{.Sku}}</a></td>
+          <td>{{.Description}}</td>
+          <td>{{.Upc}}</td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+  {{template "pagination" .Pager}}
+  {{else if .Search}}
+  <p class="panel">No items match your search.</p>
+  {{else}}
+  <p class="panel">No inventory items are available.</p>
+  {{end}}
+</section>
+{{template "footer"}}

@@ -205,3 +205,72 @@ func (q *Queries) ListMonthlyInventoryDemand(ctx context.Context, arg ListMonthl
 	}
 	return items, nil
 }
+
+const searchInventoryItems = `-- name: SearchInventoryItems :many
+WITH matches AS (
+    SELECT i.sku, i.description, i.upc,
+           CASE WHEN i.sku = NULLIF(CAST(?3 AS TEXT), '')
+                     OR i.upc = NULLIF(?3, '') THEN 0 ELSE 1 END AS match_rank
+    FROM sku_inventory i
+    CROSS JOIN inventory_snapshot s
+    WHERE s.id = 1
+      AND i.product_line IN (SELECT value FROM json_each(CAST(?4 AS TEXT)))
+      AND (CAST(?3 AS TEXT) = ''
+           OR instr(lower(i.sku), lower(?3)) > 0
+           OR instr(lower(i.description), lower(?3)) > 0
+           OR instr(i.upc, ?3) > 0)
+)
+SELECT sku, description, upc, COUNT(*) OVER () AS match_count
+FROM matches
+ORDER BY match_rank, sku
+LIMIT ?2 OFFSET ?1
+`
+
+type SearchInventoryItemsParams struct {
+	PageOffset   int64
+	PageSize     int64
+	Search       string
+	ProductLines string
+}
+
+type SearchInventoryItemsRow struct {
+	Sku         string
+	Description string
+	Upc         string
+	MatchCount  int64
+}
+
+// Scope matches and their count to the product lines allowed by the account.
+// Treat the search as literal text and show exact SKU or UPC matches first.
+func (q *Queries) SearchInventoryItems(ctx context.Context, arg SearchInventoryItemsParams) ([]SearchInventoryItemsRow, error) {
+	rows, err := q.db.QueryContext(ctx, searchInventoryItems,
+		arg.PageOffset,
+		arg.PageSize,
+		arg.Search,
+		arg.ProductLines,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SearchInventoryItemsRow
+	for rows.Next() {
+		var i SearchInventoryItemsRow
+		if err := rows.Scan(
+			&i.Sku,
+			&i.Description,
+			&i.Upc,
+			&i.MatchCount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

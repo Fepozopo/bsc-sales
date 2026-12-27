@@ -15,6 +15,7 @@
           <span>Sales Explorer</span>
         </a>
         <nav class="main-nav" aria-label="Main navigation">
+          <a href="{{.Sources.URL "/items"}}"{{if eq .Section "items"}} aria-current="true"{{end}}>Items</a>
           <a href="{{.Sources.URL "/invoices"}}"{{if eq .Section "invoices"}} aria-current="true"{{end}}>Invoices</a>
           <a href="{{.Sources.URL "/inactive-customers"}}"{{if eq .Section "inactive-customers"}} aria-current="page"{{end}}>Inactive customers</a>
           <a href="{{.Sources.URL "/sales-map"}}"{{if eq .Section "sales-map"}} aria-current="true"{{end}}>Sales map</a>

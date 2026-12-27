@@ -1,5 +1,5 @@
 {{template "header" .Header}}
-<p class="back"><a href="{{.InvoicesURL}}">← Invoices for this item</a></p>
+<p class="back"><a href="{{.Header.Sources.URL "/items"}}">← Items</a> · <a href="{{.InvoicesURL}}">Invoices for this item</a></p>
 <h1>Item {{.SKU}}</h1>
 {{if .Description}}<p>{{.Description}}</p>{{end}}
 
