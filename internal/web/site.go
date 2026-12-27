@@ -21,7 +21,7 @@ import (
 	"github.com/Fepozopo/bsc-sales/internal/salesdb"
 )
 
-//go:embed templates/*.html style.css sales-trends.js mapdata/us.json
+//go:embed templates/*.html style.css hot-sheet.js sales-trends.js mapdata/us.json
 var assets embed.FS
 
 var templates = template.Must(template.New("").Funcs(template.FuncMap{
@@ -102,7 +102,7 @@ type inactiveCustomersPage struct {
 	Pager     reportPage
 }
 
-// NewHandler serves reports from db using the grant attached by sign-in middleware.
+// NewHandler serves assets and reports from db using the grant attached by sign-in middleware.
 func NewHandler(db *sql.DB) http.Handler {
 	s := site{db: db, queries: salesdb.New(db)}
 	mux := http.NewServeMux()
@@ -116,6 +116,9 @@ func NewHandler(db *sql.DB) http.Handler {
 	mux.HandleFunc("GET /sales-map", s.salesMap)
 	mux.HandleFunc("GET /hot-sheet", s.hotSheet)
 	mux.HandleFunc("GET /hot-sheet/download", s.downloadHotSheet)
+	mux.HandleFunc("GET /hot-sheet.js", func(w http.ResponseWriter, r *http.Request) {
+		http.ServeFileFS(w, r, assets, "hot-sheet.js")
+	})
 	mux.HandleFunc("GET /sales-trends", func(w http.ResponseWriter, r *http.Request) {
 		s.salesTrends(w, r, time.Now())
 	})

@@ -84,6 +84,36 @@ input, select, button {
 input, select { display: block; width: 100%; min-width: 0; margin-top: .25rem; font-weight: 400; }
 button { border-color: var(--accent); background: var(--accent); color: white; font-weight: 650; white-space: nowrap; }
 button:hover { background: #064b48; }
+#hot-sheet-download button:disabled { background: var(--accent-soft); color: var(--accent); cursor: wait; }
+#hot-sheet-status:not(:empty) { margin-top: .65rem; }
+/* Highlight the live message only while the download button is locked. */
+#hot-sheet-download:has(button:disabled) + #hot-sheet-status {
+  display: flex;
+  align-items: center;
+  gap: .65rem;
+  margin-bottom: .75rem;
+  padding: .75rem 1rem;
+  border-inline-start: .25rem solid var(--accent);
+  border-radius: .45rem;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 750;
+}
+#hot-sheet-download:has(button:disabled) + #hot-sheet-status::before {
+  content: "";
+  flex: none;
+  width: 1.15rem;
+  height: 1.15rem;
+  border: .15rem solid currentColor;
+  border-inline-end-color: transparent;
+  border-radius: 50%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #hot-sheet-download:has(button:disabled) + #hot-sheet-status::before {
+    animation: hot-sheet-spin .8s linear infinite;
+  }
+}
+@keyframes hot-sheet-spin { to { transform: rotate(1turn); } }
 .field-action, .form-actions { display: flex; align-items: end; gap: .65rem; }
 .form-actions { align-items: center; }
 .filter-note { margin: 0; overflow-wrap: anywhere; }

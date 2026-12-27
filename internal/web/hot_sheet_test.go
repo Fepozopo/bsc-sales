@@ -13,8 +13,8 @@ import (
 	"github.com/xuri/excelize/v2"
 )
 
-// TestHotSheetAccess verifies picker and attachment scope through the signed-in
-// routes, including current-session revocation and demand from other sources.
+// TestHotSheetAccess verifies the picker, download feedback wiring, and attachment
+// scope through the signed-in routes, including revocation and cross-source demand.
 func TestHotSheetAccess(t *testing.T) {
 	ctx := t.Context()
 	db := testDB(t)
@@ -78,7 +78,9 @@ func TestHotSheetAccess(t *testing.T) {
 	grant(access.SalesScope{Sources: []string{"BSC"}})
 	body := get("/hot-sheet?source=ASC", true, http.StatusOK).Body.String()
 	requireText(t, body, "2026-04-15", "Invoice history assumed through:", `<option value="BAS">`)
+	requireText(t, body, `id="hot-sheet-download"`, `id="hot-sheet-status" role="status"`, `src="/hot-sheet.js"`)
 	excludeText(t, body, `<option value="ASC">`, `<option value="NON">`)
+	get("/hot-sheet.js", true, http.StatusOK)
 	get(download+"ASC&source=ASC", true, http.StatusNotFound)
 	get(download+"BAS&product_line=ASC", true, http.StatusNotFound)
 	get(download, true, http.StatusNotFound)
