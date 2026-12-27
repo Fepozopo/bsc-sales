@@ -91,6 +91,32 @@ WHERE (CAST(sqlc.arg(date_from) AS TEXT) = '' OR o.invoice_date >= sqlc.arg(date
   )
 GROUP BY a.address_id;
 
+-- name: ListSalesYears :many
+-- Offer years based on the account grant, independent of the report filter.
+SELECT DISTINCT CAST(substr(o.invoice_date, 1, 4) AS INTEGER) AS invoice_year
+FROM orders o
+WHERE EXISTS (
+    SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = o.order_id
+    AND (CAST(sqlc.arg(sales_sources) AS TEXT) = 'null'
+         OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(sqlc.arg(sales_sources), ''))))
+)
+ORDER BY invoice_year DESC;
+
+-- name: ListMonthlySales :many
+-- Keep the ranges separate so the date index can skip years between them.
+SELECT CAST(substr(o.invoice_date, 1, 4) AS INTEGER) AS invoice_year,
+       CAST(substr(o.invoice_date, 6, 2) AS INTEGER) AS invoice_month,
+       CAST(SUM(o.invoice_total) AS INTEGER) AS net_sales
+FROM orders o
+WHERE ((o.invoice_date BETWEEN sqlc.arg(first_from) AND sqlc.arg(first_through))
+    OR (o.invoice_date BETWEEN sqlc.arg(second_from) AND sqlc.arg(second_through)))
+  AND EXISTS (
+      SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = o.order_id
+      AND (CAST(sqlc.arg(sales_sources) AS TEXT) = 'null'
+           OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(sqlc.arg(sales_sources), ''))))
+  )
+GROUP BY invoice_year, invoice_month;
+
 -- name: GetSalesperson :one
 -- A directory entry alone does not make a salesperson reportable.
 SELECT s.salesperson_no, s.name

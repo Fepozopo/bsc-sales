@@ -25,12 +25,14 @@ func main() {
 		return nil
 	})
 	flag.Usage = func() {
-		fmt.Fprintln(flag.CommandLine.Output(), `Usage:
+		if _, err := fmt.Fprintln(flag.CommandLine.Output(), `Usage:
   manage-access -access-db PATH list
   manage-access -access-db PATH [-google-account-id ID] approve EMAIL
   manage-access -access-db PATH revoke EMAIL
   manage-access -access-db PATH [-all-sources | -source CODE ...] set-sources EMAIL
-  Use set-sources without grant flags to clear the account's sources.`)
+  Use set-sources without grant flags to clear the account's sources.`); err != nil {
+			log.Fatalf("write manage-access usage: %v", err)
+		}
 		flag.PrintDefaults()
 	}
 	flag.Parse()

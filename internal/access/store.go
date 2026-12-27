@@ -151,15 +151,15 @@ RETURNING state, nonce, verifier`, token, state, time.Now().Unix()).
 	return attempt, err
 }
 
-// CreateSession returns a session token for an approved Google subject. When
+// CreateSession returns a committed session token for an approved Google subject. When
 // authoritativeEmail is true, Google can bind a preapproved email at first sign-in.
-// An unapproved or mismatched identity returns sql.ErrNoRows.
-func (s *Store) CreateSession(ctx context.Context, email, subject string, authoritativeEmail bool, expires time.Time) (string, error) {
+// An unapproved or mismatched identity returns sql.ErrNoRows after a successful rollback.
+func (s *Store) CreateSession(ctx context.Context, email, subject string, authoritativeEmail bool, expires time.Time) (token string, err error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return "", err
 	}
-	defer tx.Rollback()
+	defer func() { err = rollbackAccessTx(tx, err) }()
 
 	var approvedEmail string
 	err = tx.QueryRowContext(ctx, `
@@ -173,12 +173,30 @@ RETURNING email`, subject, strings.ToLower(email), subject, authoritativeEmail, 
 	if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE expires <= ?`, time.Now().Unix()); err != nil {
 		return "", err
 	}
-	token := rand.Text()
+	token = rand.Text()
 	digest := sha256.Sum256([]byte(token))
 	if _, err := tx.ExecContext(ctx, `INSERT INTO sessions VALUES (?, ?, ?)`, digest[:], approvedEmail, expires.Unix()); err != nil {
 		return "", err
 	}
-	return token, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return "", err
+	}
+	return token, nil
+}
+
+// rollbackAccessTx rolls back an unfinished transaction and preserves any
+// operation error alongside an unexpected rollback failure.
+func rollbackAccessTx(tx *sql.Tx, operationErr error) error {
+	err := tx.Rollback()
+	if err == nil || errors.Is(err, sql.ErrTxDone) {
+		return operationErr
+	}
+	rollbackErr := fmt.Errorf("roll back access transaction: %w", err)
+	if errors.Is(operationErr, sql.ErrNoRows) {
+		// Callers treat ErrNoRows as a normal denial; report the cleanup failure instead.
+		return rollbackErr
+	}
+	return errors.Join(operationErr, rollbackErr)
 }
 
 // EndSession invalidates the session identified by token.

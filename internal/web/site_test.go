@@ -23,7 +23,7 @@ func TestHome(t *testing.T) {
 	site := NewHandler(nil)
 	body := getPage(t, site, "/", http.StatusOK)
 	requireText(t, body, `method="get" action="/invoices"`, `name="q"`,
-		`href="/invoices"`, `href="/inactive-customers"`, `href="/sales-map"`)
+		`href="/invoices"`, `href="/inactive-customers"`, `href="/sales-map"`, `href="/sales-trends"`)
 	excludeText(t, body, "<table>")
 
 	const query = "q=000101&source=NORTH&source="

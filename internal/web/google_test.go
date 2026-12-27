@@ -74,7 +74,9 @@ func TestGoogleSignIn(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprintf(w, `{"access_token":"test-token","id_token":%q}`, raw)
+		if _, err := fmt.Fprintf(w, `{"access_token":"test-token","id_token":%q}`, raw); err != nil {
+			t.Errorf("write test token response: %v", err)
+		}
 	}))
 	t.Cleanup(tokenEndpoint.Close)
 	a := googleSignIn{

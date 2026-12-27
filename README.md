@@ -1,6 +1,6 @@
 # BSC Sales Explorer
 
-BSC Sales Explorer shows invoices, customer and salesperson histories, inactive customers, and sales by historical ship-to ZIP.
+BSC Sales Explorer shows invoices, customer and salesperson histories, inactive customers, sales trends, and sales by historical ship-to ZIP.
 
 ## Run the local server
 
@@ -71,6 +71,7 @@ go run ./cmd/manage-access -access-db .local/access.sqlite \
 - **Customer history** can be narrowed by ship-to address and inclusive dates. **Inactive customers** uses the latest purchase within the selected sales sources; credits, debit memos, and adjustments do not reset inactivity.
 - **Sales source** supports multiple selections from the account's available sources. Leaving all options unchecked shows all reportable documents the account can see. The selection carries across reports and map drill-downs and can only narrow access. Linked documents appear once each even if both sources are selected.
 - **Sales map** starts with a state overview shaded by mapped invoice count. A state shows 50 ZIPs at a time, ranked by invoice count, and a ZIP shows 50 invoices at a time. Paging the ZIP list or invoice list does not change the geographic totals. National totals still include invoices that cannot be mapped.
+- **Sales Trends** compares two visible years with a chart and exact monthly net sales, including credits and adjustments. Comparisons involving the current year end yesterday in the server’s local timezone and use the equivalent cutoff in the other year. The URL retains both years and any selected sales sources.
 
 ## Map data
 

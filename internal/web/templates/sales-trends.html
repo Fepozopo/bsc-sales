@@ -1,0 +1,89 @@
+{{template "header" .Header}}
+<h1>Sales Trends</h1>
+<p class="muted">Compare monthly net sales across two calendar years in USD.</p>
+
+{{if ge (len .Years) 2}}
+<form id="sales-trends-filters" class="panel filters" method="get" action="/sales-trends">
+  <label>Comparison year
+    <select name="compare" aria-describedby="trends-year-error" required>
+      {{if not .Compare}}<option value="">Choose a year</option>{{end}}
+      {{range .Years}}<option value="{{.}}"{{if eq . $.Compare}} selected{{end}}>{{.}}</option>{{end}}
+    </select>
+  </label>
+  <label>Sales year
+    <select name="year" aria-describedby="trends-year-error" required>
+      {{if not .Year}}<option value="">Choose a year</option>{{end}}
+      {{range .Years}}<option value="{{.}}"{{if eq . $.Year}} selected{{end}}>{{.}}</option>{{end}}
+    </select>
+  </label>
+  {{template "source-fields" .Sources}}
+  <div class="form-actions wide">
+    <button type="submit">Compare years</button>
+    <p id="trends-year-error" class="filter-note form-error" role="status"></p>
+  </div>
+</form>
+<script defer src="/sales-trends.js"></script>
+{{end}}
+
+{{if .YearToDate}}<h2>Year to date</h2>
+{{else if .Months}}<h2>Full calendar years</h2>{{end}}
+{{if .Message}}
+<p class="panel">{{.Message}}</p>
+{{else}}
+<dl class="panel metadata trends-summary">
+  {{range .Periods}}<div>
+    <dt>{{.Through.Year}} net sales through <time datetime="{{.Through.Format "2006-01-02"}}">{{.Through.Format "Jan 2, 2006"}}</time></dt>
+    <dd>{{money .Total}}</dd>
+  </div>{{end}}
+  <div>
+    <dt>Change from {{.Compare}}</dt>
+    <dd>{{money .Change}}{{if .Percent}} <small>({{.Percent}})</small>{{end}}</dd>
+  </div>
+</dl>
+
+<figure class="panel trends-figure">
+  <figcaption class="trends-legend">
+    <span class="trends-comparison">{{.Compare}}</span>
+    <span class="trends-primary">{{.Year}}</span>
+  </figcaption>
+  <div class="trends-plot" tabindex="0" role="region" aria-label="Monthly sales chart">
+    <svg viewBox="0 0 900 244" role="img" aria-labelledby="trends-chart-title">
+      <title id="trends-chart-title">Monthly net sales for {{.Compare}} and {{.Year}} in USD. Exact amounts follow in the table.</title>
+      {{if .High}}<text x="115" y="18" text-anchor="end" dominant-baseline="middle">{{money .High}}</text>{{end}}
+      {{if .Low}}<text x="115" y="207" text-anchor="end" dominant-baseline="middle">{{money .Low}}</text>{{end}}
+      <text x="115" y="{{.ZeroY}}" text-anchor="end" dominant-baseline="middle">$0</text>
+      {{range .Months}}
+      <text x="{{.LabelX}}" y="233" text-anchor="middle">{{.ShortName}}</text>
+      {{range $i, $value := .Values}}{{if $value.Included}}
+      <rect class="{{if eq $i 0}}trends-comparison{{else}}trends-primary{{end}}" x="{{$value.X}}" y="{{$value.Y}}" width="19" height="{{$value.Height}}"/>
+      {{end}}{{end}}
+      {{end}}
+      <line class="trends-zero" x1="124" x2="882" y1="{{.ZeroY}}" y2="{{.ZeroY}}"/>
+    </svg>
+  </div>
+</figure>
+
+<section aria-labelledby="monthly-net-sales">
+  <h2 id="monthly-net-sales">Monthly net sales</h2>
+  <div class="table-frame" tabindex="0" role="region" aria-labelledby="monthly-net-sales">
+    <table>
+      <thead><tr>
+        <th scope="col">Month</th><th scope="col" class="number">{{.Compare}}</th>
+        <th scope="col" class="number">{{.Year}}</th><th scope="col" class="number">Change</th>
+      </tr></thead>
+      <tbody>
+        {{range .Months}}
+        <tr>
+          <th scope="row">{{.Name}}</th>
+          {{range .Values}}
+          <td class="number">{{if .Included}}{{money .Sales}}{{if .Partial}} <small>Partial</small>{{end}}{{end}}</td>
+          {{end}}
+          <td class="number">{{if and (index .Values 0).Included (index .Values 1).Included}}{{money .Change}}{{if .Percent}} <small>({{.Percent}})</small>{{end}}{{end}}</td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+</section>
+{{end}}
+{{template "footer"}}

@@ -70,11 +70,16 @@ VALUES ('000101', 'CM', '2026-11-01', '00042', 'Review-only customer name',
 	}
 
 	get("unapproved", "/invoices/000101", http.StatusSeeOther)
+	get("unapproved", "/sales-trends?year=2026&compare=2024", http.StatusSeeOther)
+	requireText(t, get(north, "/sales-trends?year=2026&compare=2024", http.StatusOK), "isn’t enough sales history")
 	body := get(north, "/invoices?source=NORTH", http.StatusOK)
 	requireText(t, body, `Total sales <strong>$0.00</strong>`)
 	excludeText(t, body, `name="source"`, "Juniper Paper Co.")
 	get(north, "/invoices/000101", http.StatusNotFound)
 	grant(northEmail, access.SalesScope{Sources: []string{"NORTH"}})
+	body = get(north, "/sales-trends?year=2026&compare=2024&source=", http.StatusOK)
+	requireText(t, body, "isn’t enough sales history")
+	excludeText(t, body, `<option value="2024">`)
 
 	directOption := `name="source" value="DIRECT"`
 	northOption := `name="source" value="NORTH"`

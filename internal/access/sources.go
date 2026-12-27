@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -29,15 +30,19 @@ const accountColumns = `SELECT a.email, (
     FROM account_sales_sources WHERE email = a.email
 ) FROM approved_google_accounts a`
 
-// ListAccounts returns approved accounts and their grants in email order.
-func (s *Store) ListAccounts(ctx context.Context) ([]Account, error) {
+// ListAccounts returns approved accounts and their grants in email order,
+// reporting errors from reading or closing the result set.
+func (s *Store) ListAccounts(ctx context.Context) (accounts []Account, err error) {
 	rows, err := s.db.QueryContext(ctx, accountColumns+` ORDER BY a.email`)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() {
+		if closeErr := rows.Close(); closeErr != nil {
+			err = errors.Join(err, fmt.Errorf("close account query rows: %w", closeErr))
+		}
+	}()
 
-	var accounts []Account
 	for rows.Next() {
 		account, err := scanAccount(rows)
 		if err != nil {
@@ -82,8 +87,8 @@ func scanAccount(row accountScanner) (Account, error) {
 }
 
 // SetSalesScope replaces the grant for an approved email atomically. It returns
-// sql.ErrNoRows if the approval does not exist.
-func (s *Store) SetSalesScope(ctx context.Context, email string, scope SalesScope) error {
+// sql.ErrNoRows if the approval does not exist and the transaction rolls back.
+func (s *Store) SetSalesScope(ctx context.Context, email string, scope SalesScope) (err error) {
 	if scope.All && len(scope.Sources) > 0 {
 		return errors.New("choose all sources or specific source codes")
 	}
@@ -100,7 +105,7 @@ func (s *Store) SetSalesScope(ctx context.Context, email string, scope SalesScop
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { err = rollbackAccessTx(tx, err) }()
 
 	var approvedEmail string
 	if err := tx.QueryRowContext(ctx, `SELECT email FROM approved_google_accounts WHERE email = ?`,

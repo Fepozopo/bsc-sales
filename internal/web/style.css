@@ -87,6 +87,7 @@ button:hover { background: #064b48; }
 .field-action, .form-actions { display: flex; align-items: end; gap: .65rem; }
 .form-actions { align-items: center; }
 .filter-note { margin: 0; overflow-wrap: anywhere; }
+.form-error { color: #9a2525; font-size: .9rem; font-weight: 650; }
 .source-picker { position: relative; min-width: 0; border: 1px solid #8096a3; border-radius: .35rem; }
 .source-picker summary { padding: .55rem .65rem; cursor: pointer; font-size: .9rem; font-weight: 650; }
 .source-panel {
@@ -178,6 +179,19 @@ tfoot td { font-weight: 750; }
 .map-report h3 { margin: 1rem 0 .45rem; font-size: 1rem; }
 .map-metrics { display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; margin: .75rem 0 0; padding: .65rem .85rem; border-radius: .5rem; background: var(--accent-soft); }
 .map-metrics dd { color: var(--accent); font-size: 1.3rem; font-weight: 750; }
+
+.trends-summary { margin-block: 1rem; }
+.trends-summary dd { font-size: 1.3rem; font-weight: 750; font-variant-numeric: tabular-nums; }
+.trends-figure { margin: 1rem 0; }
+.trends-legend { display: flex; flex-wrap: wrap; gap: 1rem; margin-bottom: .75rem; font-weight: 650; }
+.trends-legend span::before { content: ""; display: inline-block; width: .85em; height: .85em; margin-right: .4em; border-radius: .15em; background: var(--series); }
+.trends-primary { --series: var(--accent); }
+.trends-comparison { --series: #425e9b; }
+.trends-plot { overflow-x: auto; }
+.trends-plot svg { display: block; width: 100%; min-width: 42rem; height: auto; }
+.trends-plot text { fill: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; }
+.trends-plot rect { fill: var(--series); }
+.trends-zero { stroke: var(--muted); }
 
 @media (max-width: 54rem) {
   .filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }

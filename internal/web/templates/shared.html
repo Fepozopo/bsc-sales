@@ -18,6 +18,7 @@
           <a href="{{.Sources.URL "/invoices"}}"{{if eq .Section "invoices"}} aria-current="true"{{end}}>Invoices</a>
           <a href="{{.Sources.URL "/inactive-customers"}}"{{if eq .Section "inactive-customers"}} aria-current="page"{{end}}>Inactive customers</a>
           <a href="{{.Sources.URL "/sales-map"}}"{{if eq .Section "sales-map"}} aria-current="true"{{end}}>Sales map</a>
+          <a href="{{.Sources.URL "/sales-trends"}}"{{if eq .Section "sales-trends"}} aria-current="page"{{end}}>Sales Trends</a>
         </nav>
       </div>
       {{if .SignedInEmail}}

@@ -21,7 +21,7 @@ import (
 	"github.com/Fepozopo/bsc-sales/internal/salesdb"
 )
 
-//go:embed templates/*.html style.css mapdata/us.json
+//go:embed templates/*.html style.css sales-trends.js mapdata/us.json
 var assets embed.FS
 
 var templates = template.Must(template.New("").Funcs(template.FuncMap{
@@ -114,6 +114,12 @@ func NewHandler(db *sql.DB) http.Handler {
 	mux.HandleFunc("GET /customers/{customer}", s.customer)
 	mux.HandleFunc("GET /inactive-customers", s.inactiveCustomers)
 	mux.HandleFunc("GET /sales-map", s.salesMap)
+	mux.HandleFunc("GET /sales-trends", func(w http.ResponseWriter, r *http.Request) {
+		s.salesTrends(w, r, time.Now())
+	})
+	mux.HandleFunc("GET /sales-trends.js", func(w http.ResponseWriter, r *http.Request) {
+		http.ServeFileFS(w, r, assets, "sales-trends.js")
+	})
 	mux.HandleFunc("GET /style.css", func(w http.ResponseWriter, r *http.Request) {
 		http.ServeFileFS(w, r, assets, "style.css")
 	})
@@ -291,7 +297,11 @@ func (s site) invoice(w http.ResponseWriter, r *http.Request) {
 		serverError(w, err)
 		return
 	}
-	defer tx.Rollback()
+	defer func() {
+		if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
+			log.Printf("close invoice read transaction: %v", err)
+		}
+	}()
 	queries := s.queries.WithTx(tx)
 	documents, err := queries.FindInvoiceDocuments(ctx, salesdb.FindInvoiceDocumentsParams{
 		InvoiceNo: number, ErpInvoiceType: r.PathValue("type"), SalesSources: allowedSources,

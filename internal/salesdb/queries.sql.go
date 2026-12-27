@@ -764,6 +764,65 @@ func (q *Queries) ListMapLocations(ctx context.Context, arg ListMapLocationsPara
 	return items, nil
 }
 
+const listMonthlySales = `-- name: ListMonthlySales :many
+SELECT CAST(substr(o.invoice_date, 1, 4) AS INTEGER) AS invoice_year,
+       CAST(substr(o.invoice_date, 6, 2) AS INTEGER) AS invoice_month,
+       CAST(SUM(o.invoice_total) AS INTEGER) AS net_sales
+FROM orders o
+WHERE ((o.invoice_date BETWEEN ?1 AND ?2)
+    OR (o.invoice_date BETWEEN ?3 AND ?4))
+  AND EXISTS (
+      SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = o.order_id
+      AND (CAST(?5 AS TEXT) = 'null'
+           OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(?5, ''))))
+  )
+GROUP BY invoice_year, invoice_month
+`
+
+type ListMonthlySalesParams struct {
+	FirstFrom     string
+	FirstThrough  string
+	SecondFrom    string
+	SecondThrough string
+	SalesSources  string
+}
+
+type ListMonthlySalesRow struct {
+	InvoiceYear  int64
+	InvoiceMonth int64
+	NetSales     int64
+}
+
+// Keep the ranges separate so the date index can skip years between them.
+func (q *Queries) ListMonthlySales(ctx context.Context, arg ListMonthlySalesParams) ([]ListMonthlySalesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listMonthlySales,
+		arg.FirstFrom,
+		arg.FirstThrough,
+		arg.SecondFrom,
+		arg.SecondThrough,
+		arg.SalesSources,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListMonthlySalesRow
+	for rows.Next() {
+		var i ListMonthlySalesRow
+		if err := rows.Scan(&i.InvoiceYear, &i.InvoiceMonth, &i.NetSales); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSalesSources = `-- name: ListSalesSources :many
 SELECT DISTINCT sales_source
 FROM order_sales_sources
@@ -785,6 +844,41 @@ func (q *Queries) ListSalesSources(ctx context.Context, salesSources string) ([]
 			return nil, err
 		}
 		items = append(items, sales_source)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSalesYears = `-- name: ListSalesYears :many
+SELECT DISTINCT CAST(substr(o.invoice_date, 1, 4) AS INTEGER) AS invoice_year
+FROM orders o
+WHERE EXISTS (
+    SELECT 1 FROM order_sales_sources scope WHERE scope.order_id = o.order_id
+    AND (CAST(?1 AS TEXT) = 'null'
+         OR scope.sales_source IN (SELECT value FROM json_each(NULLIF(?1, ''))))
+)
+ORDER BY invoice_year DESC
+`
+
+// Offer years based on the account grant, independent of the report filter.
+func (q *Queries) ListSalesYears(ctx context.Context, salesSources string) ([]int64, error) {
+	rows, err := q.db.QueryContext(ctx, listSalesYears, salesSources)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var invoice_year int64
+		if err := rows.Scan(&invoice_year); err != nil {
+			return nil, err
+		}
+		items = append(items, invoice_year)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
