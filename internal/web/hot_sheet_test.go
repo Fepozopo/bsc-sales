@@ -83,7 +83,7 @@ func TestHotSheetAccess(t *testing.T) {
 	get(download+"BAS", true, http.StatusNotFound)
 	grant(access.SalesScope{Sources: []string{"BSC"}})
 	body := get("/hot-sheet?source=ASC", true, http.StatusOK).Body.String()
-	requireText(t, body, "2026-04-15", "Invoice history assumed through:", `<option value="BAS">`)
+	requireText(t, body, "Inventory and invoice history through: <strong>2026-04-15</strong>", `<option value="BAS">`)
 	requireText(t, body, `id="hot-sheet-download"`, `id="hot-sheet-status" role="status"`, `src="/hot-sheet.js"`)
 	excludeText(t, body, `<option value="ASC">`, `<option value="NON">`)
 	get("/hot-sheet.js", true, http.StatusOK)

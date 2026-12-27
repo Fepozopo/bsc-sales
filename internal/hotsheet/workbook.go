@@ -22,12 +22,12 @@ const (
 	forecastData  = "MTO Forecast Data"
 )
 
-// Input contains the authorized line's inventory and history read in one
-// database transaction, alongside the snapshot date and assumed invoice cutoff.
+// Input contains the authorized line's inventory and demand read in one
+// database transaction. AsOf is the shared inventory and invoice cutoff.
 type Input struct {
-	AsOf, InvoiceThrough time.Time
-	Items                []salesdb.SkuInventory
-	Demand               []salesdb.ListMonthlyInventoryDemandRow
+	AsOf   time.Time
+	Items  []salesdb.SkuInventory
+	Demand []salesdb.ListMonthlyInventoryDemandRow
 }
 
 // Workbook renders four visible report tabs and a hidden sheet of forecast

@@ -169,7 +169,7 @@ The preview shows the Sage I/M date, SKU counts by product line, and additions/r
 
 Open **Hot Sheet** to download one assigned product line. Grants are `21 → 2021`, `ASC → ASC`, `BJP → BJP`, `BSC → BAS`, `GTG → GTG`, `OAT → OAT`, and `SM → SMD`. An all-sources grant includes all seven lines.
 
-Like **Sales Trends**, the Hot Sheet assumes invoice imports are current through yesterday in the reporting timezone. MTO uses complete months from January 2021 through the earlier of that cutoff and the inventory snapshot date. If a daily import is missed, the forecast may treat missing shipments as zero. MTO uses shipped units from `IN` invoices across the warehouse, including kit components; credit memos, debit memos, and adjustments do not supply shipment demand. **Proposed PO Units** is an Excel what-if input.
+The Hot Sheet shows the inventory snapshot date as the shared cutoff and assumes invoices have been imported through that date. MTO uses complete months from January 2021 through that cutoff. If the invoice import is delayed, the forecast may treat missing shipments as zero. MTO uses shipped units from `IN` invoices across the warehouse, including kit components; credit memos, debit memos, and adjustments do not supply shipment demand. **Proposed PO Units** is an Excel what-if input.
 
 ## Import salesperson names
 

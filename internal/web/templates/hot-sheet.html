@@ -5,7 +5,7 @@
 {{else if not .SnapshotDate}}
 <p>No inventory snapshot has been imported yet.</p>
 {{else}}
-<p>Inventory snapshot: <strong>{{.SnapshotDate}}</strong> · Invoice history assumed through: <strong>{{.InvoiceThrough}}</strong></p>
+<p>Inventory and invoice history through: <strong>{{.SnapshotDate}}</strong></p>
 {{if .ProductLines}}
 <form id="hot-sheet-download" method="get" action="/hot-sheet/download">
   <label for="hot-sheet-line">Product line</label>
@@ -18,7 +18,7 @@
 </form>
 <div id="hot-sheet-status" role="status"></div>
 <script type="module" src="/hot-sheet.js"></script>
-<p class="muted">Stockout forecasts use warehouse demand for the selected product line and only months completed by the inventory snapshot date and the invoice cutoff.</p>
+<p class="muted">Invoice history is assumed current through the inventory snapshot date. Stockout forecasts use only complete months of warehouse demand for the selected product line.</p>
 {{else}}
 <p>The current snapshot contains none of your assigned product lines.</p>
 {{end}}

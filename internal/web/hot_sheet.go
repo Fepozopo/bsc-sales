@@ -33,10 +33,10 @@ func canDownloadHotSheet(scope access.SalesScope, productLine string) bool {
 
 // hotSheetPage describes the snapshot and product lines available to the account.
 type hotSheetPage struct {
-	Header                       headerData
-	HasGrant                     bool
-	SnapshotDate, InvoiceThrough string
-	ProductLines                 []string
+	Header       headerData
+	HasGrant     bool
+	SnapshotDate string
+	ProductLines []string
 }
 
 // hotSheet renders only product lines in the current snapshot and the current grant.
@@ -71,7 +71,6 @@ func (s site) hotSheet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	page.SnapshotDate = snapshot.ReportDate
-	page.InvoiceThrough = previousReportDay(time.Now()).Format(time.DateOnly)
 	lines, err := q.ListInventoryProductLines(ctx)
 	if err != nil {
 		serverError(w, "list_inventory_product_lines", err)
@@ -94,7 +93,7 @@ func (s site) downloadHotSheet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	line := lines[0]
-	input, err := s.hotSheetInput(r.Context(), line, previousReportDay(time.Now()))
+	input, err := s.hotSheetInput(r.Context(), line)
 	if errors.Is(err, sql.ErrNoRows) {
 		http.NotFound(w, r)
 		return
@@ -119,11 +118,11 @@ func (s site) downloadHotSheet(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// hotSheetInput loads inventory and aggregated demand under
-// one SQLite read snapshot. Release the transaction before formatting the XLSX
-// so a concurrent inventory refresh does not have to retain old WAL pages.
-func (s site) hotSheetInput(ctx context.Context, line string, invoiceThrough time.Time) (hotsheet.Input, error) {
-	input := hotsheet.Input{InvoiceThrough: invoiceThrough}
+// hotSheetInput loads the selected line's inventory and aggregated demand in one
+// SQLite read snapshot, using the inventory report date as the shared cutoff.
+// It releases the read transaction before formatting to avoid retaining WAL pages.
+func (s site) hotSheetInput(ctx context.Context, line string) (hotsheet.Input, error) {
+	var input hotsheet.Input
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return input, err
@@ -145,7 +144,7 @@ func (s site) hotSheetInput(ctx context.Context, line string, invoiceThrough tim
 	if len(input.Items) == 0 {
 		return input, sql.ErrNoRows
 	}
-	first, before := hotsheet.InvoiceMonths(input.AsOf, invoiceThrough)
+	first, before := hotsheet.InvoiceMonths(input.AsOf)
 	if first.Before(before) {
 		input.Demand, err = q.ListMonthlyInventoryDemand(ctx, salesdb.ListMonthlyInventoryDemandParams{
 			ProductLine: line, DateFrom: first.Format(time.DateOnly), DateBefore: before.Format(time.DateOnly),

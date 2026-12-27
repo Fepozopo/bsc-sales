@@ -24,17 +24,15 @@ func day(t *testing.T, value string) time.Time {
 // TestSeasonalHistory verifies the cutoff, incomplete month exclusions and
 // completed zero months before a missing-season fallback.
 func TestSeasonalHistory(t *testing.T) {
-	for _, tc := range []struct{ snapshot, invoiceThrough, before string }{
-		{"2026-04-19", "2026-04-01", "2026-04-01"},
-		{"2026-04-19", "2026-03-30", "2026-03-01"},
-		{"2026-04-19", "2026-03-31", "2026-04-01"},
-		{"2026-03-31", "2026-05-12", "2026-04-01"},
-		{"2026-03-30", "2026-05-12", "2026-03-01"},
+	for _, tc := range []struct{ snapshot, before string }{
+		{"2026-04-19", "2026-04-01"},
+		{"2026-03-30", "2026-03-01"},
+		{"2026-03-31", "2026-04-01"},
 	} {
-		first, before := InvoiceMonths(day(t, tc.snapshot), day(t, tc.invoiceThrough))
+		first, before := InvoiceMonths(day(t, tc.snapshot))
 		if first.Format(time.DateOnly) != "2021-01-01" || before.Format(time.DateOnly) != tc.before {
-			t.Fatalf("snapshot %s with invoice cutoff %s covers %s to before %s; want 2021-01-01 to before %s",
-				tc.snapshot, tc.invoiceThrough, first, before, tc.before)
+			t.Fatalf("snapshot %s covers %s to before %s; want 2021-01-01 to before %s",
+				tc.snapshot, first, before, tc.before)
 		}
 	}
 	item := salesdb.SkuInventory{Sku: "BD1001FJ", ProductLine: "2021"}
@@ -59,7 +57,7 @@ func TestSeasonalHistory(t *testing.T) {
 // PO formulas. Two 31-unit months give one unit a day in July and August.
 func TestWorkbookScenario(t *testing.T) {
 	input := Input{
-		AsOf: day(t, "2026-06-30"), InvoiceThrough: day(t, "2026-06-30"),
+		AsOf: day(t, "2026-06-30"),
 		Items: []salesdb.SkuInventory{
 			{Sku: "001", OnPo: 10000, SoldYtd: 9000, IssuedYtd: -1000, Upc: "001234", SalesYtd: 333},
 			{Sku: "Depleted"},
