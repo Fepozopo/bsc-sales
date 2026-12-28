@@ -71,7 +71,7 @@ func testAccessToken(t *testing.T, signer jose.Signer, email, subject string, ov
 	return raw
 }
 
-// TestCloudflareAccess checks JWT validation and explicit identity enrollment
+// TestCloudflareAccess checks JWT validation and first-sign-in enrollment
 // through HTTP, including immediate revocation and grant removal on rebinding.
 func TestCloudflareAccess(t *testing.T) {
 	ctx := t.Context()
@@ -101,18 +101,15 @@ func TestCloudflareAccess(t *testing.T) {
 	}
 
 	body := request("/", []string{valid}, http.StatusForbidden)
-	requireText(t, body, email, subject)
-	if err := store.SetApproval(ctx, email, "", true); err == nil {
-		t.Fatal("approved an email without a subject")
-	}
-	if err := store.SetApproval(ctx, email, subject, true); err != nil {
+	requireText(t, body, email)
+	excludeText(t, body, subject)
+	if err := store.SetApproval(ctx, email, "", true); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.SetSalesScope(ctx, email, access.SalesScope{All: true}); err != nil {
 		t.Fatal(err)
 	}
 	const invoice = "/invoices/000101"
-	requireText(t, request(invoice, []string{valid}, http.StatusOK), "Counter display box", `href="/cdn-cgi/access/logout"`)
 	for _, tc := range []struct {
 		name       string
 		assertions []string
@@ -148,11 +145,23 @@ func TestCloudflareAccess(t *testing.T) {
 		})
 	}
 
+	accounts, err := store.ListAccounts(ctx)
+	if err != nil || len(accounts) != 1 || !accounts[0].Pending {
+		t.Fatalf("invalid assertions must leave the approval pending: accounts=%+v, err=%v", accounts, err)
+	}
+	requireText(t, request(invoice, []string{valid}, http.StatusOK), "Counter display box", `href="/cdn-cgi/access/logout"`)
+	accounts, err = store.ListAccounts(ctx)
+	if err != nil || len(accounts) != 1 || accounts[0].Pending {
+		t.Fatalf("verified sign-in must bind the approval: accounts=%+v, err=%v", accounts, err)
+	}
+	if err := store.SetApproval(ctx, email, "", true); err != nil {
+		t.Fatal(err)
+	}
 	const replacement = "replacement-subject"
 	other := testAccessToken(t, signer, email, replacement, nil)
 	body = request(invoice, []string{other}, http.StatusForbidden)
-	requireText(t, body, email, replacement)
-	excludeText(t, body, subject, "Counter display box")
+	requireText(t, body, email)
+	excludeText(t, body, subject, replacement, "Counter display box")
 	if err := store.SetApproval(ctx, email, replacement, true); err == nil {
 		t.Fatal("replaced an existing subject without revocation")
 	}

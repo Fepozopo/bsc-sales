@@ -19,7 +19,7 @@ import (
 const schema = `
 CREATE TABLE IF NOT EXISTS approved_cloudflare_accounts (
     email TEXT PRIMARY KEY NOT NULL,
-    subject TEXT NOT NULL UNIQUE CHECK (subject <> '')
+    subject TEXT UNIQUE CHECK (subject <> '')
 ) STRICT;
 -- NULL grants all reportable sources; an empty string grants only (Blank).
 CREATE TABLE IF NOT EXISTS account_sales_sources (
@@ -68,8 +68,8 @@ func Open(ctx context.Context, filename string) (*Store, error) {
 	return &Store{db: db}, nil
 }
 
-// initialize checks the database before creating the Cloudflare approval schema.
-// The transaction leaves legacy and reporting databases untouched.
+// initialize creates or upgrades the Cloudflare approval schema in one
+// transaction. It rejects unrelated databases before changing their schema.
 func initialize(ctx context.Context, db *sql.DB) (err error) {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -87,17 +87,56 @@ SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table'
 	if unrelated {
 		return errors.New("use a new or existing Cloudflare Access database, separate from the legacy access and reporting databases")
 	}
-	if _, err := tx.ExecContext(ctx, schema); err != nil {
+	var requiresSubject bool
+	if err := tx.QueryRowContext(ctx, `
+SELECT EXISTS (
+    SELECT 1 FROM pragma_table_info('approved_cloudflare_accounts')
+    WHERE name = 'subject' AND "notnull" = 1
+)`).Scan(&requiresSubject); err != nil {
+		return err
+	}
+	if requiresSubject {
+		if err := migratePendingApprovals(ctx, tx); err != nil {
+			return fmt.Errorf("migrate Cloudflare approvals: %w", err)
+		}
+	} else if _, err := tx.ExecContext(ctx, schema); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
+// migratePendingApprovals allows NULL subjects for pending accounts while
+// preserving existing bindings, grants, and the grant foreign key.
+func migratePendingApprovals(ctx context.Context, tx *sql.Tx) error {
+	// SQLite cannot drop the NOT NULL constraint in place on all supported
+	// versions. Rebuild the grants as well so they reference the new parent.
+	if _, err := tx.ExecContext(ctx, `
+ALTER TABLE approved_cloudflare_accounts RENAME TO old_approved_cloudflare_accounts;
+ALTER TABLE account_sales_sources RENAME TO old_account_sales_sources;
+DROP INDEX account_all_sales_sources;
+`); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, schema); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `
+INSERT INTO approved_cloudflare_accounts(email, subject)
+SELECT email, subject FROM old_approved_cloudflare_accounts;
+INSERT INTO account_sales_sources(email, sales_source)
+SELECT email, sales_source FROM old_account_sales_sources;
+DROP TABLE old_account_sales_sources;
+DROP TABLE old_approved_cloudflare_accounts;
+`)
+	return err
+}
+
 // Close releases the access database connections.
 func (s *Store) Close() error { return s.db.Close() }
 
-// SetApproval binds an email to an operator-confirmed Cloudflare subject when
-// approved is true. Revocation removes the approval and its grants.
+// SetApproval pre-approves an email if subject is empty, or binds it to an
+// operator-confirmed subject. An existing binding is never cleared or replaced
+// by approval. Revocation removes the approval and its grants.
 func (s *Store) SetApproval(ctx context.Context, email, subject string, approved bool) error {
 	email = strings.ToLower(strings.TrimSpace(email))
 	address, err := mail.ParseAddress(email)
@@ -105,13 +144,20 @@ func (s *Store) SetApproval(ctx context.Context, email, subject string, approved
 		return errors.New("provide a single Cloudflare Access email address")
 	}
 	if approved {
-		if subject == "" || strings.TrimSpace(subject) != subject {
+		if subject == "" {
+			_, err := s.db.ExecContext(ctx, `
+INSERT INTO approved_cloudflare_accounts(email) VALUES (?)
+ON CONFLICT(email) DO NOTHING`, email)
+			return err
+		}
+		if strings.TrimSpace(subject) != subject {
 			return errors.New("provide the verified Cloudflare subject")
 		}
 		result, err := s.db.ExecContext(ctx, `
 INSERT INTO approved_cloudflare_accounts(email, subject) VALUES (?, ?)
 ON CONFLICT(email) DO UPDATE SET subject = excluded.subject
-WHERE approved_cloudflare_accounts.subject = excluded.subject`, email, subject)
+WHERE approved_cloudflare_accounts.subject IS NULL
+   OR approved_cloudflare_accounts.subject = excluded.subject`, email, subject)
 		if err != nil {
 			return err
 		}

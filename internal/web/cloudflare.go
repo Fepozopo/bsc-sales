@@ -43,8 +43,8 @@ func WithCloudflareAccess(ctx context.Context, reports http.Handler, store *acce
 	return cloudflareAccess(reports, store, keys, issuer, audience, time.Now), nil
 }
 
-// cloudflareAccess checks the assertion on every request before reading the
-// approval database. The clock and key set also support offline verification tests.
+// cloudflareAccess checks the assertion on every request before enrolling a
+// pending user or applying an existing approval's grant.
 func cloudflareAccess(reports http.Handler, store *access.Store, keys oidc.KeySet, issuer, audience string, now func() time.Time) http.Handler {
 	// The verifier checks the signature, issuer, audience and expiry.
 	verifier := oidc.NewVerifier(issuer, keys, &oidc.Config{
@@ -87,8 +87,8 @@ func cloudflareAccess(reports http.Handler, store *access.Store, keys oidc.KeySe
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 			recordSignInFailure(w, "account_not_approved")
-			http.Error(w, fmt.Sprintf("This Cloudflare Access identity is not approved for Sales Explorer. Contact the Sales Explorer operator.\n\nEmail: %s\nCloudflare subject: %s",
-				claims.Email, identity.Subject), http.StatusForbidden)
+			http.Error(w, fmt.Sprintf("This Cloudflare Access identity is not approved for Sales Explorer. Contact the Sales Explorer operator.\n\nEmail: %s",
+				claims.Email), http.StatusForbidden)
 		case err != nil:
 			serverError(w, "get_approved_account", err)
 		default:

@@ -24,7 +24,7 @@ Sales Explorer uses Cloudflare Access with email one-time PINs for sign-in at [b
 
 ### Start the server and tunnel
 
-If `.local/access.sqlite` is still the Google sign-in database, stop the old server and move that file to a private backup path before starting. The server creates a fresh `.local/access.sqlite` with owner-only permissions. Re-enroll users with their verified Cloudflare subjects and assign their sales-source grants again. Keep using the existing `.local/history.sqlite` reporting database.
+Existing Cloudflare approvals and grants are upgraded in place. If `.local/access.sqlite` is still the Google sign-in database, stop the old server and move that file to a private backup path before starting. The server creates a fresh `.local/access.sqlite` with owner-only permissions. Pre-approve each user's email and assign their sales-source grants again. Keep using the existing `.local/history.sqlite` reporting database.
 
 Save your team domain and AUD tag once in `.local/cloudflare.env`. This file is ignored by Git and loaded by the launch script as shell settings:
 
@@ -49,15 +49,17 @@ Open [bscsalesexplorer.com](https://bscsalesexplorer.com/) to sign in. To stop s
 
 ### Enroll users and assign grants
 
-Have the user sign in with an allowlisted email and their one-time PIN. The no-access page shows their email and Cloudflare subject. Ask them to send that pair through a trusted work channel, then approve the binding and assign their authorized sources. A new approval starts with no grants.
+Add the user's individual work email to the Cloudflare Allow policy. Pre-approve that same email in Sales Explorer and assign its grants before asking the user to sign in. A new approval starts with no grants.
 
 ```sh
-go run ./cmd/manage-access -access-db .local/access.sqlite -cloudflare-subject 'subject-from-no-access-page' approve teammate@example.com
-go run ./cmd/manage-access -access-db .local/access.sqlite list
+go run ./cmd/manage-access -access-db .local/access.sqlite approve teammate@example.com
 go run ./cmd/manage-access -access-db .local/access.sqlite -source BSC set-sources teammate@example.com
+go run ./cmd/manage-access -access-db .local/access.sqlite list
 ```
 
-`set-sources` replaces the entire grant. Use exact, case-sensitive source codes, `-source=` to include **(Blank)**, `-all-sources` to grant all reportable sources, or no source flags to clear the grant. The next request uses the new grants. An email with a different Cloudflare subject must be re-enrolled explicitly.
+The approval is `pending` until the first verified Cloudflare sign-in for that email. Sales Explorer then saves the subject automatically and `list` shows `bound`. If the same email later presents a different subject, revoke the old approval, verify who should have access, then approve the email again and reassign its grants.
+
+`set-sources` replaces the entire grant. Use exact, case-sensitive source codes, `-source=` to include **(Blank)**, `-all-sources` to grant all reportable sources, or no source flags to clear the grant. The next request uses the new grants.
 
 ### Revoke access
 
