@@ -24,7 +24,9 @@ Sales Explorer uses Cloudflare Access with email one-time PINs for sign-in at [b
 
 ### Start the server and tunnel
 
-Existing Cloudflare approvals and grants are upgraded in place. If `.local/access.sqlite` is still the Google sign-in database, stop the old server and move that file to a private backup path before starting. The server creates a fresh `.local/access.sqlite` with owner-only permissions. Pre-approve each user's email and assign their sales-source grants again. Keep using the existing `.local/history.sqlite` reporting database.
+If `.local/access.sqlite` already contains Cloudflare Access accounts, the server reuses it and upgrades its schema as needed, preserving approvals and sales-source grants. If the file does not exist, the server creates an empty access database with owner-only permissions. For a new database, follow [Enroll users and assign grants](#enroll-users-and-assign-grants).
+
+Keep using the existing `.local/history.sqlite` reporting database.
 
 Save your team domain and AUD tag once in `.local/cloudflare.env`. This file is ignored by Git and loaded by the launch script as shell settings:
 
