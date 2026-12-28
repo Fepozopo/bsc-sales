@@ -140,7 +140,7 @@ func recordRequestError(w http.ResponseWriter, operation string, err error) {
 }
 
 // recordSignInFailure labels a rejected sign-in with a code chosen by the
-// handler rather than a value supplied by the browser or Google.
+// handler rather than a value supplied by the browser or Cloudflare.
 func recordSignInFailure(w http.ResponseWriter, reason string) {
 	if response, ok := w.(*loggedResponse); ok {
 		response.signInFailure = reason

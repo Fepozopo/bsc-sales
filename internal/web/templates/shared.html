@@ -24,10 +24,10 @@
         </nav>
       </div>
       {{if .SignedInEmail}}
-      <form class="masthead-account" method="post" action="/logout">
+      <div class="masthead-account">
         <span class="masthead-email" title="{{.SignedInEmail}}">{{.SignedInEmail}}</span>
-        <button type="submit">Sign out</button>
-      </form>
+        <a href="/cdn-cgi/access/logout">Sign out</a>
+      </div>
       {{end}}
     </div>
   </header>

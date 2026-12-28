@@ -2,13 +2,11 @@ package access
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 )
 
 // SalesScope grants either all reportable sources or the exact source codes
@@ -28,7 +26,7 @@ type Account struct {
 const accountColumns = `SELECT a.email, (
     SELECT json_group_array(sales_source ORDER BY sales_source)
     FROM account_sales_sources WHERE email = a.email
-) FROM approved_google_accounts a`
+) FROM approved_cloudflare_accounts a`
 
 // ListAccounts returns approved accounts and their grants in email order,
 // reporting errors from reading or closing the result set.
@@ -53,13 +51,11 @@ func (s *Store) ListAccounts(ctx context.Context) (accounts []Account, err error
 	return accounts, rows.Err()
 }
 
-// SessionAccount returns the current approval and grant behind an unexpired
-// session, or sql.ErrNoRows. Grant changes take effect on the next request.
-func (s *Store) SessionAccount(ctx context.Context, token string) (Account, error) {
-	digest := sha256.Sum256([]byte(token))
+// ApprovedAccount returns the current grant for a verified email and subject,
+// or sql.ErrNoRows when either value does not match an approval.
+func (s *Store) ApprovedAccount(ctx context.Context, email, subject string) (Account, error) {
 	return scanAccount(s.db.QueryRowContext(ctx, accountColumns+`
-JOIN sessions ON sessions.email = a.email
-WHERE sessions.digest = ? AND sessions.expires > ?`, digest[:], time.Now().Unix()))
+WHERE a.email = ? AND a.subject = ?`, strings.ToLower(email), subject))
 }
 
 // accountScanner is the Scan operation shared by database/sql rows and row.
@@ -108,7 +104,7 @@ func (s *Store) SetSalesScope(ctx context.Context, email string, scope SalesScop
 	defer func() { err = rollbackAccessTx(tx, err) }()
 
 	var approvedEmail string
-	if err := tx.QueryRowContext(ctx, `SELECT email FROM approved_google_accounts WHERE email = ?`,
+	if err := tx.QueryRowContext(ctx, `SELECT email FROM approved_cloudflare_accounts WHERE email = ?`,
 		strings.ToLower(strings.TrimSpace(email))).Scan(&approvedEmail); err != nil {
 		return err
 	}

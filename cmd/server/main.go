@@ -30,7 +30,7 @@ const (
 // main reads the required database flag and serves until interrupted.
 func main() {
 	database := flag.String("database", "", "path to an existing, migrated private SQLite database")
-	accessDB := flag.String("access-db", "", "path to the separate Google account and session database")
+	accessDB := flag.String("access-db", "", "path to the separate Cloudflare Access approval database")
 	preview := flag.Bool("local-preview", false, "allow unauthenticated reports on loopback only")
 	flag.Parse()
 	if *database == "" || (*accessDB == "" && !*preview) || (*accessDB != "" && *preview) || flag.NArg() != 0 {
@@ -61,40 +61,38 @@ func run(ctx context.Context, database, accessDB string, logger *slog.Logger) (e
 	}()
 
 	var handler http.Handler
-	mux := http.NewServeMux()
-	startURL := "http://localhost:8080 (Google sign-in)"
+	mode := "cloudflare-access"
 	if accessDB == "" {
-		handler = web.NewPreviewHandler(db)
-		mux.Handle("127.0.0.1/", handler)
-		startURL = "http://127.0.0.1:8080 (local preview; no sign-in)"
+		preview := web.NewPreviewHandler(db)
+		mux := http.NewServeMux()
+		// Reject other Host values in unauthenticated preview.
+		mux.Handle("127.0.0.1/", preview)
+		mux.Handle("localhost/", preview)
+		handler = mux
+		mode = "local-preview"
 	} else {
-		clientID, secret := os.Getenv("GOOGLE_CLIENT_ID"), os.Getenv("GOOGLE_CLIENT_SECRET")
-		if clientID == "" || secret == "" {
-			return errors.New("set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET for Google sign-in")
-		}
 		store, openErr := access.Open(ctx, accessDB)
 		if openErr != nil {
 			return fmt.Errorf("open access database: %w", openErr)
 		}
 		defer func() { err = errors.Join(err, store.Close()) }()
-		handler, err = web.WithGoogleSignIn(ctx, web.NewHandler(db), store, clientID, secret)
+		handler, err = web.WithCloudflareAccess(ctx, web.NewHandler(db), store,
+			os.Getenv("CF_ACCESS_TEAM_DOMAIN"), os.Getenv("CF_ACCESS_AUD"))
 		if err != nil {
-			return fmt.Errorf("configure Google sign-in: %w", err)
+			return fmt.Errorf("configure Cloudflare Access: %w", err)
 		}
 	}
-	// A browser visiting a different hostname must not get loopback reports.
-	mux.Handle("localhost/", handler)
 	listener, err := net.Listen("tcp4", localAddress)
 	if err != nil {
 		return err
 	}
 	server := &http.Server{
-		Handler:           web.WithRequestLogging(mux, logger, slowRequest),
+		Handler:           web.WithRequestLogging(handler, logger, slowRequest),
 		ReadHeaderTimeout: 5 * time.Second,
 		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelError),
 	}
 	stopped := make(chan error, 1)
-	logger.Info("server_started", "url", startURL)
+	logger.Info("server_started", "origin", "http://"+localAddress, "mode", mode)
 	go func() {
 		stopped <- server.Serve(listener)
 	}()

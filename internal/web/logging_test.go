@@ -13,10 +13,10 @@ import (
 )
 
 // TestRequestLogging verifies event selection and that only safe fields are
-// recorded, including through the nested preview and sign-in routers.
+// recorded, including for preview reports and rejected Access assertions.
 func TestRequestLogging(t *testing.T) {
 	reports := NewPreviewHandler(testDB(t))
-	auth := (googleSignIn{}).routes(reports)
+	auth, _ := testAccess(t, reports, nil)
 	const private = "DO-NOT-LOG"
 	failureMux := http.NewServeMux()
 	failureMux.HandleFunc("GET /customers/{customer}", func(w http.ResponseWriter, r *http.Request) {
@@ -35,8 +35,8 @@ func TestRequestLogging(t *testing.T) {
 			reports, 0, 404, `"slow":true`},
 		{"server error", "/customers/" + private, "GET /customers/{customer}", "ERROR",
 			failureMux, time.Hour, 500, `"operation":"get_customer"`},
-		{"sign-in failure", "/auth/google/callback?code=" + private, "GET /auth/google/callback", "WARN",
-			auth, time.Hour, 400, `"sign_in_failure":"missing_attempt"`},
+		{"sign-in failure", "/invoices/" + private, "unmatched", "WARN",
+			auth, time.Hour, 401, `"sign_in_failure":"invalid_access_assertion"`},
 		{"download rejection", "/hot-sheet/download?product_line=" + private, "GET /hot-sheet/download", "INFO",
 			reports, time.Hour, 404, ""},
 	} {
@@ -44,7 +44,8 @@ func TestRequestLogging(t *testing.T) {
 			var output bytes.Buffer
 			logger := slog.New(slog.NewJSONHandler(&output, nil))
 			r := httptest.NewRequest(http.MethodGet, tc.target, nil)
-			r.AddCookie(&http.Cookie{Name: sessionCookie, Value: private})
+			r.Header.Set(accessAssertion, private)
+			r.AddCookie(&http.Cookie{Name: "CF_Authorization", Value: private})
 			w := httptest.NewRecorder()
 			WithRequestLogging(tc.handler, logger, tc.slowAfter).ServeHTTP(w, r)
 			if w.Code != tc.status {
