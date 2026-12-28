@@ -55,17 +55,20 @@ func (s site) listItems(w http.ResponseWriter, r *http.Request, values url.Value
 	render(w, "items.html", page)
 }
 
-// itemPage holds visible item details and a link back to SKU-filtered invoices.
+// itemPage holds visible item details, invoice history, and the link to the
+// invoice explorer filtered to this SKU.
 type itemPage struct {
 	Header      headerData
 	SKU         string
 	Description string
 	Inventory   *salesdb.GetItemInventoryRow
 	InvoicesURL string
+	Results     invoiceResults
 }
 
 // item opens the catalog unless a SKU is supplied. A SKU opens its permitted
-// inventory details or the item description from visible invoices.
+// inventory details or the item description from visible invoices, followed by
+// its invoice history under the active sales-source selection.
 func (s site) item(w http.ResponseWriter, r *http.Request) {
 	values := r.URL.Query()
 	if !values.Has("sku") {
@@ -102,6 +105,11 @@ func (s site) item(w http.ResponseWriter, r *http.Request) {
 		}
 		page.SKU, page.Description = line.ItemCode, line.ItemCodeDesc
 	}
+	results, ok := s.loadInvoiceResults(w, r, invoiceNavigation, selected, salesdb.ListInvoicesParams{Sku: page.SKU})
+	if !ok {
+		return
+	}
+	page.Results = results
 	page.Header = pageHeader(r, "Item "+page.SKU, "items", selected)
 	page.InvoicesURL = "/invoices?" + url.Values{"sku": {page.SKU}, "source": selected}.Encode()
 	render(w, "item.html", page)

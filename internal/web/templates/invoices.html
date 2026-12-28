@@ -38,38 +38,8 @@
 {{end}}
 
 <section aria-label="Results">
-  <div class="summary invoice-summary">
-    <p><strong>{{groupedInt .Pager.Total}}</strong> {{if eq .Pager.Total 1}}invoice{{else}}invoices{{end}}</p>
-    <p>{{if .Filters.Sku}}Matching item sales{{else}}Total sales{{end}} <strong>{{money .SalesTotal}}</strong></p>
-  </div>
-  {{template "pagination" .Pager}}
-  {{if .Invoices}}
-  <div class="table-frame invoice-results" tabindex="0" role="region" aria-label="Invoice results">
-    <table>
-      <thead>
-        <tr>
-          <th scope="col">Invoice date</th><th scope="col">Invoice no.</th>
-          <th scope="col">Customer</th><th scope="col">Salesperson</th>
-          <th scope="col">Ship-to city/state</th>
-          <th scope="col" class="number">{{if .Filters.Sku}}Matching item sales{{else}}Invoice total{{end}}</th>
-        </tr>
-      </thead>
-      <tbody>
-        {{range .Invoices}}
-        <tr>
-          <td class="nowrap"><time datetime="{{.InvoiceDate}}">{{.InvoiceDate}}</time></td>
-          <td><a href="{{$.Sources.Selected.InvoiceURL .InvoiceNo .ErpInvoiceType}}">{{.InvoiceNo}}</a>{{if .ErpInvoiceType}} <small>{{.ErpInvoiceType}}</small>{{end}}</td>
-          <td><a href="{{$.Sources.Selected.URL (printf "/customers/%s" (pathEscape .CustomerNo))}}">{{.BillToName}}</a> <small>{{.CustomerNo}}</small></td>
-          <td>{{if $.Salesperson.SalespersonNo}}{{.SalespersonName}}{{else}}<a href="{{$.Sources.Selected.URL (printf "/salespeople/%s" (pathEscape .SalespersonNo))}}">{{.SalespersonName}}</a>{{end}} <small>{{.SalespersonNo}}</small></td>
-          <td>{{.City}}, {{.State}}</td>
-          <td class="number">{{money .SalesAmount}}</td>
-        </tr>
-        {{end}}
-      </tbody>
-    </table>
-  </div>
-  {{template "pagination" .Pager}}
-  {{else}}
+  {{template "invoice-results" .Results}}
+  {{if not .Results.Invoices}}
   <div class="panel empty">
     {{if .Salesperson.SalespersonNo}}
     <h2>No invoices match</h2>
@@ -83,3 +53,38 @@
   {{end}}
 </section>
 {{template "footer"}}
+
+{{define "invoice-results"}}
+  <div class="summary invoice-summary">
+    <p><strong>{{groupedInt .Pager.Total}}</strong> {{if eq .Pager.Total 1}}invoice{{else}}invoices{{end}}</p>
+    <p>{{if .MatchingItem}}Matching item sales{{else}}Total sales{{end}} <strong>{{money .SalesTotal}}</strong></p>
+  </div>
+  {{template "pagination" .Pager}}
+  {{if .Invoices}}
+  <div class="table-frame invoice-results" tabindex="0" role="region" aria-label="Invoice results">
+    <table>
+      <thead>
+        <tr>
+          <th scope="col">Invoice date</th><th scope="col">Invoice no.</th>
+          <th scope="col">Customer</th><th scope="col">Salesperson</th>
+          <th scope="col">Ship-to city/state</th>
+          <th scope="col" class="number">{{if .MatchingItem}}Matching item sales{{else}}Invoice total{{end}}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .Invoices}}
+        <tr>
+          <td class="nowrap"><time datetime="{{.InvoiceDate}}">{{.InvoiceDate}}</time></td>
+          <td><a href="{{$.Sources.InvoiceURL .InvoiceNo .ErpInvoiceType}}">{{.InvoiceNo}}</a>{{if .ErpInvoiceType}} <small>{{.ErpInvoiceType}}</small>{{end}}</td>
+          <td><a href="{{$.Sources.URL (printf "/customers/%s" (pathEscape .CustomerNo))}}">{{.BillToName}}</a> <small>{{.CustomerNo}}</small></td>
+          <td>{{if $.SingleSalesperson}}{{.SalespersonName}}{{else}}<a href="{{$.Sources.URL (printf "/salespeople/%s" (pathEscape .SalespersonNo))}}">{{.SalespersonName}}</a>{{end}} <small>{{.SalespersonNo}}</small></td>
+          <td>{{.City}}, {{.State}}</td>
+          <td class="number">{{money .SalesAmount}}</td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+  {{template "pagination" .Pager}}
+  {{end}}
+{{end}}

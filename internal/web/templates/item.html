@@ -34,4 +34,12 @@
   <p class="panel">Inventory details are unavailable for this item.</p>
   {{end}}
 </section>
+
+<section id="invoice-history" aria-labelledby="item-invoices">
+  <h2 id="item-invoices">Invoice history</h2>
+  {{template "invoice-results" .Results}}
+  {{if not .Results.Invoices}}
+  <p class="panel">No invoices match this item.</p>
+  {{end}}
+</section>
 {{template "footer"}}

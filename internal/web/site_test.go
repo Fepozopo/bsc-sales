@@ -117,6 +117,15 @@ func TestReportPagination(t *testing.T) {
 	}
 	site := NewPreviewHandler(db)
 
+	item := getPage(t, site, "/items?sku=pad-01&source=NORTH", http.StatusOK)
+	const nextItemPage = "/items?invoice_page=2&sku=pad-01&source=NORTH"
+	requireText(t, html.UnescapeString(item), "Showing 1–50 of 356",
+		`href="`+nextItemPage+`#invoice-history" rel="next"`, `href="/invoices/PG304?source=NORTH"`)
+	excludeText(t, item, "/invoices/PG303")
+	item = getPage(t, site, nextItemPage, http.StatusOK)
+	requireText(t, item, "Showing 51–100 of 356", `href="/invoices/PG303?source=NORTH"`)
+	excludeText(t, item, "/invoices/PG304")
+
 	for _, tc := range []struct{ name, path, total string }{
 		{"invoice SKU results", "/invoices?from=2026-12-01&sku=pad-01&source=NORTH", "Matching item sales <strong>$7,060.00</strong>"},
 		{"ZIP invoices", "/sales-map?from=2026-12-01&source=NORTH&state=OR&zip=97201", "<dt>Net sales</dt><dd>$10,590.00</dd>"},
@@ -576,8 +585,8 @@ func TestItemSearch(t *testing.T) {
 	requireText(t, getPage(t, reports, "/items", http.StatusOK), "No inventory items are available")
 }
 
-// TestItemDetails checks invoice links, the separation of item details and stock
-// quantities, and the fallback when the published item is missing or restricted.
+// TestItemDetails checks invoice history, inventory visibility, and the fallback
+// when the published item is missing or restricted.
 func TestItemDetails(t *testing.T) {
 	db := testDB(t)
 	preview := NewPreviewHandler(db)
@@ -586,6 +595,17 @@ func TestItemDetails(t *testing.T) {
 	body = getPage(t, preview, "/items?sku=pad-01&source=NORTH", http.StatusOK)
 	requireText(t, body, "Item PAD-01", "Pocket notepad", "Inventory details are unavailable",
 		`href="/invoices?sku=PAD-01&amp;source=NORTH"`)
+	history := body
+	for _, text := range []string{`id="invoice-history"`, `href="/invoices/000105?source=NORTH"`,
+		`href="/invoices/000104?source=NORTH"`, `href="/invoices/000101?source=NORTH"`} {
+		_, after, found := strings.Cut(history, text)
+		if !found {
+			t.Fatalf("expected %s in invoice history below the preceding entry", text)
+		}
+		history = after
+	}
+	requireText(t, body, "Matching item sales <strong>$90.00</strong>", `<td class="number">$30.00</td>`)
+	excludeText(t, body, "/invoices/000102", "/invoices/000103", "$100.00")
 
 	if _, err := db.ExecContext(t.Context(), `
 		INSERT INTO inventory_snapshot VALUES (1, '2026-05-15', '2026-05-16T00:00:00Z', 'snapshot.xlsx', 2, 1);
@@ -602,7 +622,7 @@ func TestItemDetails(t *testing.T) {
 	})
 	body = getPage(t, scoped, "/items?sku=PAD-01&source=NORTH&source=BSC", http.StatusOK)
 	requireText(t, body, "Pocket notepad", "Inventory details are unavailable")
-	excludeText(t, body, "Stockroom notepad", "0012345", "Stationery", "40.5", "2026-05-15")
+	excludeText(t, body, "Stockroom notepad", "0012345", "Stationery", "40.5", "2026-05-15", "/invoices/000103")
 	getPage(t, scoped, "/items?sku=A%2FB%2B1+%232&source=BSC", http.StatusNotFound)
 	getPage(t, scoped, "/items?sku=TAG-04&source=DIRECT", http.StatusNotFound)
 	getPage(t, preview, "/items?sku=missing", http.StatusNotFound)
@@ -623,7 +643,7 @@ func TestItemDetails(t *testing.T) {
 		"<dt>On hand</dt><dd>40.5</dd>", "<dt>On purchase orders</dt><dd>20</dd>",
 		"<dt>On sales orders</dt><dd>7</dd>", "<dt>On backorder</dt><dd>2</dd>")
 	body = getPage(t, scoped, "/items?sku=A%2FB%2B1+%232", http.StatusOK)
-	requireText(t, html.UnescapeString(body), "Item A/B+1 #2", "Inventory-only item")
+	requireText(t, html.UnescapeString(body), "Item A/B+1 #2", "Inventory-only item", "No invoices match this item.")
 }
 
 // testSite returns a local preview handler backed by a seeded SQLite database

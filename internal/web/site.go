@@ -56,9 +56,18 @@ type invoiceListPage struct {
 	Filters     salesdb.ListInvoicesParams
 	Sources     sourceFilter
 	Salesperson salesdb.Salesperson
-	Invoices    []salesdb.ListInvoicesRow
-	SalesTotal  int64
-	Pager       reportPage
+	Results     invoiceResults
+}
+
+// invoiceResults holds a page of invoice rows, totals across all matches,
+// and the active filters that affect labels and links in the results table.
+type invoiceResults struct {
+	Invoices          []salesdb.ListInvoicesRow
+	SalesTotal        int64
+	Pager             reportPage
+	Sources           sourceSelection
+	MatchingItem      bool
+	SingleSalesperson bool
 }
 
 // invoicePage holds the complete invoice and the source selection for its links.
@@ -223,33 +232,46 @@ func (s site) salesperson(w http.ResponseWriter, r *http.Request) {
 // showInvoices renders a titled page of invoices with totals for all matches
 // under the active filters.
 func (s site) showInvoices(w http.ResponseWriter, r *http.Request, title string, page invoiceListPage) {
-	offset, ok := reportNavigation.offset(w, r)
-	if !ok {
-		return
-	}
 	sources, ok := s.reportSources(w, r)
 	if !ok {
 		return
 	}
 	page.Header = pageHeader(r, title, "invoices", sources.Selected)
 	page.Sources = sources
-	page.Filters.SalesSources = salesSourcesParam(r, sources.Selected)
-	page.Filters.PageSize = reportPageSize
-	page.Filters.PageOffset = offset
-	invoices, err := s.queries.ListInvoices(r.Context(), page.Filters)
-	if err != nil {
-		serverError(w, "list_invoices", err)
-		return
-	}
-	page.Invoices = invoices
-	if len(invoices) > 0 {
-		page.Pager = reportNavigation.paginate(r, offset, invoices[0].MatchCount)
-		page.SalesTotal = invoices[0].MatchSales
-	} else if offset > 0 {
-		http.Redirect(w, r, reportNavigation.url(r, 1), http.StatusFound)
+	page.Results, ok = s.loadInvoiceResults(w, r, reportNavigation, sources.Selected, page.Filters)
+	if !ok {
 		return
 	}
 	render(w, "invoices.html", page)
+}
+
+// loadInvoiceResults applies the request's source grants and pager to the
+// invoice filters. It returns false after responding to an error or stale page.
+func (s site) loadInvoiceResults(w http.ResponseWriter, r *http.Request, nav pageNavigation, selected sourceSelection, filters salesdb.ListInvoicesParams) (invoiceResults, bool) {
+	offset, ok := nav.offset(w, r)
+	if !ok {
+		return invoiceResults{}, false
+	}
+	filters.SalesSources = salesSourcesParam(r, selected)
+	filters.PageSize = reportPageSize
+	filters.PageOffset = offset
+	invoices, err := s.queries.ListInvoices(r.Context(), filters)
+	if err != nil {
+		serverError(w, "list_invoices", err)
+		return invoiceResults{}, false
+	}
+	results := invoiceResults{
+		Invoices: invoices, Sources: selected,
+		MatchingItem: filters.Sku != "", SingleSalesperson: filters.SalespersonNo != "",
+	}
+	if len(invoices) > 0 {
+		results.Pager = nav.paginate(r, offset, invoices[0].MatchCount)
+		results.SalesTotal = invoices[0].MatchSales
+	} else if offset > 0 {
+		http.Redirect(w, r, nav.url(r, 1), http.StatusFound)
+		return invoiceResults{}, false
+	}
+	return results, true
 }
 
 // inactiveCustomers renders one page of customers whose latest purchase in the
