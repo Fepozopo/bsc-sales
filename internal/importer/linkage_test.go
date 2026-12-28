@@ -7,11 +7,12 @@ import (
 	"github.com/Fepozopo/bsc-sales/internal/salesdb"
 )
 
-// revisedLine extends a fictional invoice line with the audited ERP fields.
+// revisedLine adds a sales order, the specified source, and an apply-to reference
+// to a fictional typed invoice line.
 func revisedLine(number, amount, typ, source, applyTo string) []any {
-	row := fixtureLine(number, "SKU", amount)
+	row := fixtureLine(number, "SKU", amount, typ)
 	row[3] = source
-	return append(row, "SalesOrderNo", "00017", "ApplyToInvoiceNo", applyTo, "InvoiceType", typ)
+	return append(row, "SalesOrderNo", "00017", "ApplyToInvoiceNo", applyTo)
 }
 
 // TestRevisedImport exercises type classification, normalization, and the
@@ -152,30 +153,36 @@ func TestRevisedImportRejectsCompetingHeaders(t *testing.T) {
 	}
 }
 
-// TestRevisedImportBlocksLegacyOverlap guards against counting an older
-// untyped record and its revised representation as two separate documents.
-func TestRevisedImportBlocksLegacyOverlap(t *testing.T) {
-	legacy := workbook(t, "legacy.xlsx", [][]any{fixtureLine("00001", "SKU", "50")})
-	revised := workbook(t, "revised.xlsx", [][]any{revisedLine("00001", "50", "IN", "BSC", "")})
-	o := testOptions(t)
-	o.Baseline = []string{legacy}
-	report, err := Run(t.Context(), []string{revised}, o)
-	if err != nil || report.Comparison == nil || report.Comparison.Conflicting != 1 || !report.Blocked() {
-		t.Fatalf("legacy workbook overlap = %+v, %v; want one conflict", report, err)
-	}
-
+// TestImportRequiresInvoiceType checks that untyped rows block the batch before
+// confirmation or comparison and never reach the reporting database.
+func TestImportRequiresInvoiceType(t *testing.T) {
+	untyped := fixtureLine("00001", "SKU", "50", "")
 	path, db := privateDatabase(t)
-	o.Baseline = nil
-	o.Target = Target{Path: path, Confirm: func(Report) bool { return true }, NoCoverageChange: true}
-	report, err = Run(t.Context(), []string{legacy}, o)
-	if err != nil || !report.Committed {
-		t.Fatalf("legacy commit = %+v, %v; want one committed document", report, err)
+	for _, test := range []struct {
+		name, diagnostic string
+		row              []any
+	}{
+		{"missing field", "required label InvoiceType is missing", untyped[:len(untyped)-2]},
+		{"empty value", "InvoiceType is empty", untyped},
+		{"whitespace value", "InvoiceType is empty", fixtureLine("00001", "SKU", "50", "  ")},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			input := workbook(t, "untyped.xlsx", [][]any{test.row})
+			o := testOptions(t)
+			o.Target = Target{Path: path, NoCoverageChange: true, Confirm: func(Report) bool {
+				t.Error("untyped row reached confirmation")
+				return true
+			}}
+			report, err := Run(t.Context(), []string{input}, o)
+			if err != nil || !report.Blocked() || report.Comparison != nil || report.Committed ||
+				report.ErrorKinds[test.diagnostic] != 1 {
+				t.Fatalf("import = %+v, %v; want validation failure %q", report, err, test.diagnostic)
+			}
+		})
 	}
-	report, err = Run(t.Context(), []string{revised}, o)
-	if err != nil || report.Comparison == nil || report.Comparison.Conflicting != 1 || report.Committed {
-		t.Fatalf("legacy database overlap = %+v, %v; want one conflict without a commit", report, err)
+	if count := rowCount(t, db, "SELECT COUNT(*) FROM orders"); count != 0 {
+		t.Fatalf("stored %d untyped documents, want none", count)
 	}
-	assertVisibleTotals(t, db, `["BSC"]`, 1, 5000)
 }
 
 // assertVisibleTotals applies the stored source relation with EXISTS so an order

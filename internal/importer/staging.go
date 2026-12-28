@@ -38,20 +38,19 @@ SELECT batch, document_key, header ->> 2 AS invoice_no, total AS invoice_total,
        CASE header ->> 24
            WHEN 'IN' THEN 'purchase'
            WHEN 'CM' THEN 'credit'
-           WHEN '' THEN CASE WHEN total < 0 THEN 'credit' ELSE 'purchase' END
        END AS document_type,
        header ->> 22 AS sales_order_no, header ->> 23 AS apply_to_invoice_no,
        header ->> 0 AS division_no, header ->> 1 AS sales_source,
        header ->> 3 AS invoice_date, header ->> 4 AS customer_no,
        header ->> 5 AS salesperson_no,
-       COALESCE(NULLIF(bill, '') ->> 0, header ->> 6) AS bill_to_name,
-       COALESCE(NULLIF(bill, '') ->> 1, header ->> 7) AS bill_to_address1,
-       COALESCE(NULLIF(bill, '') ->> 2, header ->> 8) AS bill_to_address2,
-       COALESCE(NULLIF(bill, '') ->> 3, header ->> 9) AS bill_to_address3,
-       COALESCE(NULLIF(bill, '') ->> 4, header ->> 10) AS bill_to_city,
-       COALESCE(NULLIF(bill, '') ->> 5, header ->> 11) AS bill_to_state,
-       COALESCE(NULLIF(bill, '') ->> 6, header ->> 12) AS bill_to_zip,
-       COALESCE(NULLIF(bill, '') ->> 7, header ->> 13) AS bill_to_country,
+       COALESCE(NULLIF(bill, '') ->> 0, '') AS bill_to_name,
+       COALESCE(NULLIF(bill, '') ->> 1, '') AS bill_to_address1,
+       COALESCE(NULLIF(bill, '') ->> 2, '') AS bill_to_address2,
+       COALESCE(NULLIF(bill, '') ->> 3, '') AS bill_to_address3,
+       COALESCE(NULLIF(bill, '') ->> 4, '') AS bill_to_city,
+       COALESCE(NULLIF(bill, '') ->> 5, '') AS bill_to_state,
+       COALESCE(NULLIF(bill, '') ->> 6, '') AS bill_to_zip,
+       COALESCE(NULLIF(bill, '') ->> 7, '') AS bill_to_country,
        header ->> 14 AS ship_to_name, header ->> 15 AS address1, header ->> 16 AS address2,
        header ->> 17 AS address3, header ->> 18 AS city, header ->> 19 AS state,
        header ->> 20 AS zip, header ->> 21 AS country
@@ -103,19 +102,6 @@ func stage(ctx context.Context, db *sql.DB, scratch string, paths []string, o Op
 		return err
 	}
 	if report.ErrorCount != 0 {
-		return nil
-	}
-	var mixedLayouts bool
-	if err := tx.QueryRowContext(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM staged_documents GROUP BY batch, invoice_no
-			HAVING min(erp_invoice_type) = '' AND max(erp_invoice_type) <> ''
-		)
-	`).Scan(&mixedLayouts); err != nil {
-		return fmt.Errorf("check legacy invoice overlap: %w", err)
-	}
-	if mixedLayouts {
-		report.addIssue(Sheet{}, 0, "invoice number occurs in both a legacy and revised layout in the same batch")
 		return nil
 	}
 	if _, err := tx.ExecContext(ctx, `
@@ -223,8 +209,8 @@ func differingFields(first, next, firstBill, nextBill string) (string, error) {
 	return strings.Join(names, ", "), nil
 }
 
-// compare reads both staged batches, comparing full normalized headers and the
-// multiplicity of every normalized line, independent of the source row order.
+// compare matches both staged batches by invoice number and type, comparing
+// normalized headers and line multiplicity independent of the source row order.
 // It returns an error if the comparison or its read-only connection cleanup fails.
 func compare(ctx context.Context, dbPath string) (*Comparison, error) {
 	path, err := filepath.Abs(dbPath)
@@ -248,14 +234,9 @@ func compare(ctx context.Context, dbPath string) (*Comparison, error) {
 			JOIN lines ON lines.document_key = overlap.document_key AND lines.batch IN (?1, ?2)
 			GROUP BY lines.document_key, lines.line
 			HAVING SUM(CASE WHEN lines.batch = ?2 THEN 1 ELSE -1 END) <> 0
-		), baseline_types AS MATERIALIZED (
-			SELECT invoice_no, min(erp_invoice_type) AS first_type, max(erp_invoice_type) AS last_type
-			FROM staged_documents WHERE batch = ?1 GROUP BY invoice_no
 		), results AS (
 			SELECT CASE
-				WHEN (d.erp_invoice_type = '' AND b.last_type <> '')
-				  OR (d.erp_invoice_type <> '' AND b.first_type = '')
-				  OR incoming.header <> baseline.header OR incoming.bill <> baseline.bill
+				WHEN incoming.header <> baseline.header OR incoming.bill <> baseline.bill
 				     OR incoming.document_key IN (SELECT document_key FROM differing_lines)
 					THEN 'conflict'
 				WHEN baseline.document_key IS NULL THEN 'new'
@@ -265,7 +246,6 @@ func compare(ctx context.Context, dbPath string) (*Comparison, error) {
 			FROM invoices AS incoming
 			JOIN staged_documents d USING (batch, document_key)
 			LEFT JOIN invoices AS baseline ON baseline.batch = ?1 AND baseline.document_key = incoming.document_key
-			LEFT JOIN baseline_types b ON b.invoice_no = d.invoice_no
 			WHERE incoming.batch = ?2
 		)
 		SELECT COUNT(*) FILTER (WHERE status = 'new'),

@@ -21,14 +21,12 @@ type Linkage struct {
 	EarlierCreditsLinked int `json:"earlier_credits_linked"`
 }
 
-// previewLinkage reports the result against the union of workbook and prior
+// previewLinkage reports reference outcomes for a validated batch against prior
 // documents. Both preview and commit use the same matching rules.
 func previewLinkage(ctx context.Context, db targetQueryer, documents string) (*Linkage, error) {
-	var revised int
 	var l Linkage
 	err := db.QueryRowContext(ctx, `WITH documents AS MATERIALIZED (`+documents+`), `+resolveCredits+`
-		SELECT COUNT(*) FILTER (WHERE incoming AND erp_invoice_type <> ''),
-		       COUNT(*) FILTER (WHERE incoming AND link_status = 'linked'),
+		SELECT COUNT(*) FILTER (WHERE incoming AND link_status = 'linked'),
 		       COUNT(*) FILTER (WHERE incoming AND link_status = 'linked' AND sales_source = '' AND invoice_source <> ''),
 		       COUNT(*) FILTER (WHERE incoming AND link_status = 'linked' AND sales_source <> ''
 		                       AND invoice_source <> '' AND sales_source <> invoice_source),
@@ -38,16 +36,13 @@ func previewLinkage(ctx context.Context, db targetQueryer, documents string) (*L
 		       COUNT(*) FILTER (WHERE incoming AND link_status = 'review'),
 		       COUNT(*) FILTER (WHERE incoming AND erp_invoice_type = 'DM'),
 		       COUNT(*) FILTER (WHERE incoming AND erp_invoice_type = 'AD'),
-		       COUNT(*) FILTER (WHERE incoming AND erp_invoice_type NOT IN ('', 'IN', 'CM', 'DM', 'AD')),
+		       COUNT(*) FILTER (WHERE incoming AND erp_invoice_type NOT IN ('IN', 'CM', 'DM', 'AD')),
 		       COUNT(*) FILTER (WHERE NOT incoming AND NOT previously_linked AND link_status = 'linked')
 		FROM resolved
-	`).Scan(&revised, &l.LinkedCredits, &l.InheritedSource, &l.CrossSourcePairs, &l.UnlinkedCredits,
+	`).Scan(&l.LinkedCredits, &l.InheritedSource, &l.CrossSourcePairs, &l.UnlinkedCredits,
 		&l.BlankCredits, &l.ReviewLinks, &l.DebitMemos, &l.Adjustments, &l.UnmappedTypes, &l.EarlierCreditsLinked)
 	if err != nil {
 		return nil, fmt.Errorf("preview credit links: %w", err)
-	}
-	if revised == 0 && l.EarlierCreditsLinked == 0 {
-		return nil, nil
 	}
 	return &l, nil
 }
@@ -125,6 +120,7 @@ DELETE FROM order_sales_sources;
 INSERT INTO order_sales_sources (order_id, sales_source)
 SELECT o.order_id, o.effective_sales_source
 FROM orders o JOIN resolved_documents r USING (order_id)
+-- Preserve reporting access for historical rows that predate the ERP type column.
 WHERE r.erp_invoice_type IN ('', 'IN', 'CM', 'DM', 'AD') AND r.link_status <> 'review'
 UNION
 SELECT r.order_id, r.invoice_source FROM resolved_documents r

@@ -12,8 +12,9 @@ import (
 	"github.com/xuri/excelize/v2"
 )
 
-// fixtureLine creates a fictional invoice line and deliberately uses leading-zero identifiers.
-func fixtureLine(invoice, item, amount string) []any {
+// fixtureLine creates a typed invoice line with the given invoice, item and
+// extension amount, using leading-zero identifiers for the other fields.
+func fixtureLine(invoice, item, amount, typ string) []any {
 	return []any{
 		"ARDivisionNo", "01", "UDF_SALE_SOURCE", "BSC", "InvoiceNo", invoice, "InvoiceDate", 43831,
 		"CustomerNo", "00042", "SalespersonNo", "007", "BillToName", "Example Books",
@@ -23,6 +24,7 @@ func fixtureLine(invoice, item, amount string) []any {
 		"ShipToAddress3", "", "ShipToCity", "Boston", "ShipToState", "MA", "ShipToZipCode", "02109",
 		"ShipToCountryCode", "USA", "ItemCode", item, "ItemCodeDesc", "Example item",
 		"QuantityShipped", "-1.125", "UnitPrice", "2.375", "ExtensionAmt", amount,
+		"InvoiceType", typ,
 	}
 }
 
@@ -65,10 +67,10 @@ func testOptions(t *testing.T) Options {
 // TestRunGroupsAndClassifies verifies cross-file and cross-sheet invoices, signed
 // totals, blank scopes, zero-total purchases and distinct text identifiers.
 func TestRunGroupsAndClassifies(t *testing.T) {
-	first := fixtureLine("0001", "0005", "-2.50")
-	second := fixtureLine("0001", "0006", "1.5")
+	first := fixtureLine("0001", "0005", "-2.50", "CM")
+	second := fixtureLine("0001", "0006", "1.5", "CM")
 	first[41], second[41] = "021091234", "021091234"
-	zero := fixtureLine("1", "0006", "0")
+	zero := fixtureLine("1", "0006", "0", "IN")
 	zero[3], zero[43] = "", ""
 	a := workbook(t, "first.xlsx", [][]any{first}, [][]any{zero})
 	b := workbook(t, "second.xlsx", [][]any{second})
@@ -85,31 +87,33 @@ func TestRunGroupsAndClassifies(t *testing.T) {
 	}
 }
 
-// TestRunOverlap verifies order-independent matching, duplicate line multiplicity,
-// exact amounts and normalized header comparison without modifying baseline inputs.
+// TestRunOverlap verifies typed matching, duplicate line multiplicity, and
+// normalized comparisons without modifying baseline inputs.
 func TestRunOverlap(t *testing.T) {
-	a := fixtureLine("0001", "0005", "5")
-	b := fixtureLine("0001", "0006", "-2.50")
+	a := fixtureLine("0001", "0005", "5", "IN")
+	b := fixtureLine("0001", "0006", "-2.50", "IN")
 	baseline := workbook(t, "baseline.xlsx", [][]any{a, b, a})
 	original, err := os.ReadFile(baseline)
 	if err != nil {
 		t.Fatal(err)
 	}
-	normalized := fixtureLine("0001", "0005", "5.00")
+	normalized := fixtureLine("0001", "0005", "5.00", "IN")
 	normalized[43] = "US"
-	newZip := fixtureLine("0001", "0005", "5")
+	newZip := fixtureLine("0001", "0005", "5", "IN")
 	newZip[41] = "2109"
-	otherNewZip := fixtureLine("0001", "0006", "-2.50")
+	otherNewZip := fixtureLine("0001", "0006", "-2.50", "IN")
 	otherNewZip[41] = "2109"
 	for _, tc := range []struct {
 		name        string
 		rows        [][]any
 		conflicting int
+		newDocs     int
 	}{
-		{"reordered and normalized", [][]any{b, a, normalized}, 0},
-		{"missing repeated line", [][]any{b, a}, 1},
-		{"changed extension", [][]any{a, a, fixtureLine("0001", "0006", "-2.51")}, 1},
-		{"changed header", [][]any{newZip, otherNewZip, newZip}, 1},
+		{"reordered and normalized", [][]any{b, a, normalized}, 0, 0},
+		{"missing repeated line", [][]any{b, a}, 1, 0},
+		{"changed extension", [][]any{a, a, fixtureLine("0001", "0006", "-2.51", "IN")}, 1, 0},
+		{"changed header", [][]any{newZip, otherNewZip, newZip}, 1, 0},
+		{"same number, different type", [][]any{fixtureLine("0001", "0005", "-5", "CM")}, 0, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := workbook(t, "incoming.xlsx", tc.rows)
@@ -119,9 +123,9 @@ func TestRunOverlap(t *testing.T) {
 			if err != nil || report.Comparison == nil {
 				t.Fatalf("Run() = %+v, %v; want a comparison", report, err)
 			}
-			if c := report.Comparison; c.Conflicting != tc.conflicting || c.Unchanged != 1-tc.conflicting ||
-				c.New != 0 || report.Blocked() != (tc.conflicting != 0) {
-				t.Fatalf("comparison = %+v; want %d conflict(s) and no new invoices", c, tc.conflicting)
+			if c := report.Comparison; c.Conflicting != tc.conflicting || c.New != tc.newDocs ||
+				c.Unchanged != 1-tc.conflicting-tc.newDocs || report.Blocked() != (tc.conflicting != 0) {
+				t.Fatalf("comparison = %+v; want %d conflict(s) and %d new invoice(s)", c, tc.conflicting, tc.newDocs)
 			}
 			entries, err := os.ReadDir(o.TempDir)
 			if err != nil || len(entries) != 0 {
@@ -138,7 +142,7 @@ func TestRunOverlap(t *testing.T) {
 // TestRunMapping verifies that unknown extra pairs do not require a hard-coded
 // field count, but a renamed required field needs an explicit position override.
 func TestRunMapping(t *testing.T) {
-	row := fixtureLine("0001", "0005", "5")
+	row := fixtureLine("0001", "0005", "5", "IN")
 	row[44] = "LegacyItem"
 	row = append(row, "AnotherLabel", "")
 	path := workbook(t, "changed-layout.xlsx", [][]any{row})
@@ -172,8 +176,8 @@ func TestRunRejectsInvalidRows(t *testing.T) {
 		{"missing invoice", 5, "", "InvoiceNo is empty"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			a := fixtureLine("0001", "0005", "5")
-			b := fixtureLine("0001", "0006", "-2.50")
+			a := fixtureLine("0001", "0005", "5", "IN")
+			b := fixtureLine("0001", "0006", "-2.50", "IN")
 			b[tc.column] = tc.value
 			path := workbook(t, "invalid.xlsx", [][]any{a, b})
 			report, err := Run(t.Context(), []string{path}, testOptions(t))
@@ -214,7 +218,7 @@ func TestRunRejectsInvalidUTF8(t *testing.T) {
 
 // TestCompareReadOnly verifies comparison leaves the staged SQLite file byte-for-byte intact.
 func TestCompareReadOnly(t *testing.T) {
-	path := workbook(t, "incoming.xlsx", [][]any{fixtureLine("0001", "0005", "5")})
+	path := workbook(t, "incoming.xlsx", [][]any{fixtureLine("0001", "0005", "5", "IN")})
 	o := testOptions(t)
 	dbPath := filepath.Join(o.TempDir, "staging.sqlite")
 	ctx := t.Context()

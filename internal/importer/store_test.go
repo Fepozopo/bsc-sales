@@ -88,10 +88,10 @@ func rowCount(t *testing.T, db *sql.DB, query string) int {
 // consumes the validated snapshot, and an unchanged batch can advance coverage.
 func TestCommitPreviewAndRepeat(t *testing.T) {
 	path, db := privateDatabase(t)
-	credit := fixtureLine("0001", "0005", "-2.50")
+	credit := fixtureLine("0001", "0005", "-2.50", "CM")
 	credit[3], credit[35] = "", "Suite Demo"
 	credit[51] = "2.375123"
-	zero := fixtureLine("1", "0006", "0")
+	zero := fixtureLine("1", "0006", "0", "IN")
 	first := workbook(t, "first.xlsx", [][]any{credit, zero, credit})
 	reordered := workbook(t, "reordered.xlsx", [][]any{zero, credit, credit})
 	o := testOptions(t)
@@ -184,8 +184,8 @@ func TestCommitRequiresCoverageChoice(t *testing.T) {
 // The first commit must detect the new conflict without inserting its other invoice.
 func TestCommitRechecksConflicts(t *testing.T) {
 	path, db := privateDatabase(t)
-	slow := workbook(t, "slow.xlsx", [][]any{fixtureLine("0001", "A", "5"), fixtureLine("0002", "B", "7")})
-	fast := workbook(t, "fast.xlsx", [][]any{fixtureLine("0001", "A", "6")})
+	slow := workbook(t, "slow.xlsx", [][]any{fixtureLine("0001", "A", "5", "IN"), fixtureLine("0002", "B", "7", "IN")})
+	fast := workbook(t, "fast.xlsx", [][]any{fixtureLine("0001", "A", "6", "IN")})
 	o := testOptions(t)
 	o.Target.Path = path
 	o.Target.CompleteThrough = "2024-05-02"
@@ -222,7 +222,7 @@ func TestCommitRollsBackLineFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	input := workbook(t, "input.xlsx", [][]any{fixtureLine("0001", "A", "5")})
+	input := workbook(t, "input.xlsx", [][]any{fixtureLine("0001", "A", "5", "IN")})
 	o := testOptions(t)
 	o.Target = Target{Path: path, Confirm: func(Report) bool { return true }, CompleteThrough: "2024-05-02"}
 	report, err := Run(t.Context(), []string{input}, o)

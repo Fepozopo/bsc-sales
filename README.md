@@ -137,10 +137,10 @@ SQLite stores quantities in thousandths of a unit, unit prices in millionths of 
 
 ## Dry-run an ERP export
 
-Pass the original data-only `.xlsx` workbooks, starting with the revised 2021 export. The command streams their sheets, infers the alternating label/value mapping, calculates full invoice totals, and outputs a JSON report. It creates and removes its own private SQLite staging database.
+Pass the data-only `.xlsx` workbooks, starting with the 2021 export. The command streams their sheets, infers the alternating label/value mapping, calculates full invoice totals, and outputs a JSON report. It creates and removes its own private SQLite staging database.
 
 ```sh
-go run ./cmd/import-sales data_exports/InvoiceDeail_CUSTOM-2021.xlsx
+go run ./cmd/import-sales data_exports/InvoiceDeail-2021.xlsx
 ```
 
 Audit one annual batch at a time. Use a workbook baseline or a migrated private database containing prior batches to check overlaps and resolve apply-to references across years.
@@ -149,7 +149,7 @@ For an overlap check, pass one or more `-baseline existing.xlsx` options before 
 
 Defaults are three decimal places for quantity, six for unit price, and two for `ExtensionAmt`. Change them for a standalone workbook audit with `-quantity-scale`, `-price-scale`, or `-amount-scale`; the tool rejects values it cannot represent exactly. If the system temp volume is small, use `-temp-dir` with a private directory on a volume with room for unpacked worksheet XML and SQLite staging.
 
-The importer currently groups revised exports by `InvoiceType` plus `InvoiceNo`. The ERP cannot export a permanent transaction ID, and the pair may repeat for separate transactions such as multiple adjustments. Conflicting headers block the batch; separate transactions with identical exported headers can be grouped together. `IN` and `CM` determine invoice and credit classification independently of the amount. Debit memos (`DM`) and adjustments (`AD`) contribute their signed amounts to net sales and do not reset purchase inactivity. Unknown types are counted separately and stored without reporting access. The original format without `InvoiceType` still uses the full-total sign fallback; an overlap between legacy and revised numbering requires review. A populated bill-to snapshot replaces an entirely blank one on the same revised document, with every item line retained. Competing populated bill-to snapshots or conflicting line sources block the batch.
+The importer requires a nonblank `InvoiceType` on every row and groups documents by `InvoiceType` plus `InvoiceNo`. The ERP cannot export a permanent transaction ID, and the pair may repeat for separate transactions such as multiple adjustments. Conflicting headers block the batch; separate transactions with identical exported headers can be grouped together. `IN` and `CM` determine invoice and credit classification independently of the amount. Debit memos (`DM`) and adjustments (`AD`) contribute their signed amounts to net sales and do not reset purchase inactivity. Unknown types are counted separately and stored without reporting access. A populated bill-to snapshot replaces an entirely blank one on the same document, with every item line retained. Competing populated bill-to snapshots or conflicting line sources block the batch.
 
 Apply-to references match typed invoices in the same A/R division and customer. A link does not imply a full reversal: both documents contribute their actual signed amounts. The `linkage` report distinguishes inherited sources, cross-source pairs, unmatched credits, references requiring review, unmapped types, and earlier stored credits newly linked by the batch.
 
@@ -161,7 +161,7 @@ Create a new private database outside the repository and apply the Goose migrati
 work="$(mktemp -d)"
 (umask 077; touch "$work/history.sqlite")
 goose -dir db/migrations -env=none sqlite3 "$work/history.sqlite" up
-go run ./cmd/import-sales -database "$work/history.sqlite" -commit -no-coverage-change data_exports/InvoiceDeail_CUSTOM-2021.xlsx
+go run ./cmd/import-sales -database "$work/history.sqlite" -commit -no-coverage-change data_exports/InvoiceDeail-2021.xlsx
 ```
 
 The command prints the preview and waits for the exact word `commit`. It reuses the validated staging data, acquires SQLite's write lock, and checks for conflicts again. It skips unchanged documents and atomically commits new documents, signed totals, lines, verified links, source scopes, and the audit entry. Rechecking links also lets a credit inherit a newly imported invoice's source.

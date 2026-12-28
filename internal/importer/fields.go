@@ -11,7 +11,7 @@ import (
 	"github.com/xuri/excelize/v2"
 )
 
-// Canonical field order follows the original layout, with revised fields appended.
+// fields defines the canonical order used for worksheet mapping and staged tuples.
 var fields = [...]string{
 	"ARDivisionNo", "UDF_SALE_SOURCE", "InvoiceNo", "InvoiceDate", "CustomerNo", "SalespersonNo",
 	"BillToName", "BillToAddress1", "BillToAddress2", "BillToAddress3", "BillToCity", "BillToState",
@@ -51,6 +51,7 @@ type mapping struct {
 }
 
 // inferMapping reads the first populated row, then applies reviewed value positions.
+// Only SalesOrderNo and ApplyToInvoiceNo may be omitted.
 func inferMapping(row []string, overrides map[string]int) (mapping, error) {
 	var m mapping
 	positions := make(map[string]int)
@@ -69,7 +70,7 @@ func inferMapping(row []string, overrides map[string]int) (mapping, error) {
 			col = override
 		}
 		if col == 0 {
-			if i >= salesOrder {
+			if i == salesOrder || i == applyTo {
 				m.columns[i] = -1
 				continue
 			}
@@ -80,9 +81,6 @@ func inferMapping(row []string, overrides map[string]int) (mapping, error) {
 		}
 		m.columns[i] = col - 1
 		used[col] = true
-	}
-	if m.columns[invoiceType] < 0 && (m.columns[salesOrder] >= 0 || m.columns[applyTo] >= 0) {
-		return m, errors.New("required label InvoiceType is missing from revised layout")
 	}
 	return m, nil
 }
@@ -109,8 +107,8 @@ type normalizedLine struct {
 	blankShipCountry bool
 }
 
-// normalize checks the label layout, normalizes invoice values and encodes
-// canonical header/line tuples for exact comparison without ambiguous delimiters.
+// normalize checks the label layout and required invoice values, then encodes
+// typed document keys and canonical header/line tuples for exact comparison.
 func (m mapping) normalize(row []string, date1904 bool, o Options) (normalizedLine, error) {
 	var result normalizedLine
 	if (len(row)+1)/2 != len(m.labels) {
@@ -128,10 +126,7 @@ func (m mapping) normalize(row []string, date1904 bool, o Options) (normalizedLi
 			values[i] = strings.TrimSpace(row[col])
 		}
 	}
-	if m.columns[invoiceType] >= 0 && values[invoiceType] == "" {
-		return result, errors.New("InvoiceType is empty")
-	}
-	for _, i := range []int{fieldIndexes["ARDivisionNo"], invoiceNo, fieldIndexes["CustomerNo"], fieldIndexes["SalespersonNo"], itemCode} {
+	for _, i := range []int{invoiceType, fieldIndexes["ARDivisionNo"], invoiceNo, fieldIndexes["CustomerNo"], fieldIndexes["SalespersonNo"], itemCode} {
 		if values[i] == "" {
 			return result, fmt.Errorf("%s is empty", fields[i])
 		}
@@ -162,16 +157,13 @@ func (m mapping) normalize(row []string, date1904 bool, o Options) (normalizedLi
 		}
 		values[field] = strconv.FormatInt(scaled, 10)
 	}
-	// Compare the revised bill-to separately, so only an entirely blank
-	// snapshot can yield to one populated snapshot. Keep the legacy rules.
+	// Compare the bill-to separately so an entirely blank snapshot can yield to a populated one.
 	var bill string
-	if values[invoiceType] != "" {
-		snapshot := values[billName : billCountry+1]
-		if strings.Join(snapshot, "") != "" {
-			encoded, _ := json.Marshal(snapshot)
-			bill = string(encoded)
-			clear(snapshot)
-		}
+	snapshot := values[billName : billCountry+1]
+	if strings.Join(snapshot, "") != "" {
+		encoded, _ := json.Marshal(snapshot)
+		bill = string(encoded)
+		clear(snapshot)
 	}
 	// Tuples contain only strings, which encoding/json can always marshal.
 	key, _ := json.Marshal([2]string{values[invoiceNo], values[invoiceType]})

@@ -123,8 +123,8 @@ type targetQueryer interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
-// compareTarget compares the stored normalized columns and the full bag of lines
-// for overlapping invoices. It does not depend on line ordering or string escaping.
+// compareTarget matches stored invoices by number and type, then compares normalized
+// columns and line multiplicity without depending on line order or string escaping.
 func compareTarget(ctx context.Context, db targetQueryer) (*Comparison, error) {
 	var c Comparison
 	err := db.QueryRowContext(ctx, `
@@ -158,13 +158,7 @@ func compareTarget(ctx context.Context, db targetQueryer) (*Comparison, error) {
 			HAVING SUM(delta) <> 0
 		), results AS (
 			SELECT i.*, CASE
-				-- A legacy row lacks type evidence; do not guess whether a revised
-				-- document with the same displayed number replaces it.
-				WHEN EXISTS (
-					SELECT 1 FROM orders old WHERE old.invoice_no = i.invoice_no
-					AND old.erp_invoice_type <> i.erp_invoice_type
-					AND (old.erp_invoice_type = '' OR i.erp_invoice_type = '')
-				) OR o.changed_header OR c.document_key IS NOT NULL THEN 'conflict'
+				WHEN o.changed_header OR c.document_key IS NOT NULL THEN 'conflict'
 				WHEN o.order_id IS NULL THEN 'new'
 				ELSE 'unchanged'
 			END AS status
