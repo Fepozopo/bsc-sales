@@ -1,0 +1,27 @@
+# BSC Sales Explorer — Cloudflare Tunnel and Access Plan
+
+## Goal and scope
+
+Use Cloudflare Access as the only sign-in for the hosted app, with **email one-time PINs as the only login method**. Cloudflare sends and verifies the codes. Cloudflare Tunnel connects the public HTTPS hostname to the Go server. Sales Explorer continues to decide which reports and Hot Sheets each approved user can see.
+
+Start on a separate branch created by the operator. Set up and test Cloudflare with a temporary local origin and synthetic data before choosing a host. **Hosting is undecided.** Amazon Lightsail is the current preference; do not provision it or commit to a production host in this phase.
+
+## 1. Set up Cloudflare and test the sign-in flow
+
+- Choose a test hostname under a domain managed in Cloudflare. Create a self-hosted Access application covering the whole hostname. Enable only [One-time PIN](https://developers.cloudflare.com/cloudflare-one/integrations/identity-providers/one-time-pin/) for this application. Use an exact-email allowlist for the pilot; requiring the PIN method alone must not grant access. Test with the operator's existing email addresses.
+- Create a [named Tunnel](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/) and run `cloudflared` locally. Route the test hostname to a loopback-only test origin. Enable **Protect with Access** for the application audience so `cloudflared` rejects requests without a valid Access token. Do not expose the app directly or connect a public hostname to unauthenticated local preview mode.
+- Confirm that an allowlisted address receives a Cloudflare PIN and that a disallowed address receives none, even if the page says it sent a code. Confirm that expired or already-used PINs do not work and that no Google or Microsoft sign-in option appears. Use Cloudflare's Access logs and avoid logging PINs, tokens, or auth headers at the origin.
+
+## 2. Replace in-app Google authentication
+
+- Replace Google sign-in in `cmd/server` and `internal/web` with middleware that validates the signed [`Cf-Access-Jwt-Assertion`](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/) on every protected request. Use an established JWT verifier and Cloudflare's published keys. Check the signature, configured Cloudflare issuer and application audience, and validity times. Require a human user token with a nonempty subject and email. Reject missing or invalid tokens before looking up local grants. Do not trust a standalone email header.
+- Keep operator approval and sales-source grants in the private access SQLite database. Use the verified email to find an approval and bind it to the Cloudflare subject. Update `cmd/manage-access` so an operator can record the binding before granting sales access. During test enrollment, an authenticated user without a matching approval can see their own email and Cloudflare subject on a no-access page, but no reports or downloads. An email match alone must not inherit grants or silently replace a subject.
+- PIN sign-in proves access to the mailbox. The Cloudflare subject identifies the user record in this Zero Trust organization; it does not bind the approval to a specific Google account or protect against mailbox reassignment. When an address changes hands, revoke its app approval and grants, remove its Access allowance and revoke active Access sessions, then explicitly enroll the replacement if appropriate.
+- Continue to check the current local approval and sales-source grants on every request, including direct report URLs and Hot Sheet downloads. Keep private responses uncached. Remove the in-app Google sign-in page, OAuth routes and credentials, app-managed sign-in attempts and sessions, and Google-specific approval flags. If the UI retains a sign-out action, use [Access logout](https://developers.cloudflare.com/cloudflare-one/access-controls/access-settings/session-management/) instead of the old app session endpoint. Keep unauthenticated preview explicitly loopback-only for local development.
+
+## 3. Verify the change and keep rollback simple
+
+- Use a separate pilot access database. Re-enroll the two existing test identities rather than converting Google IDs to Cloudflare IDs. Keep the prior branch and its private access database and OAuth configuration available for rollback; don't store secrets in Git. The reporting database and import workflow can be reused.
+- Test missing, malformed, expired, wrong-issuer, and wrong-audience tokens; unapproved or revoked accounts; and a matching email with a different Cloudflare subject. Check that an allowed account with no grants sees no sales data, that one user's grants cannot open another source's reports or downloads, and that grant changes take effect without signing in again.
+- Run the repository checks, then exercise the complete flow through the test hostname with synthetic data: PIN sign-in, report access, Hot Sheet download, revocation, and sign-out if exposed. Confirm the origin cannot be reached directly from the internet.
+- Update the README with the tested setup and operator commands. Choose hosting and prepare production backups separately after the Cloudflare pilot. If the pilot is abandoned, disable its public route and return to the previous branch and access database.
