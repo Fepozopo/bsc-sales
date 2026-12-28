@@ -16,7 +16,7 @@ import (
 )
 
 // TestHotSheetAccess verifies the picker, download feedback wiring, and attachment
-// scope through the signed-in routes, including revocation and cross-source
+// scope through Cloudflare Access, including revocation and cross-source
 // demand. A successful download also produces a safe operational log.
 func TestHotSheetAccess(t *testing.T) {
 	ctx := t.Context()
@@ -49,10 +49,8 @@ func TestHotSheetAccess(t *testing.T) {
 	if err := store.SetApproval(ctx, email, email, true); err != nil {
 		t.Fatal(err)
 	}
-	token, err := store.CreateSession(ctx, email, email, false, time.Now().Add(time.Hour))
-	if err != nil {
-		t.Fatal(err)
-	}
+	reports, signer := testAccess(t, NewHandler(db), store)
+	token := testAccessToken(t, signer, email, email, nil)
 	grant := func(scope access.SalesScope) {
 		t.Helper()
 		if err := store.SetSalesScope(ctx, email, scope); err != nil {
@@ -60,14 +58,14 @@ func TestHotSheetAccess(t *testing.T) {
 		}
 	}
 	var logs bytes.Buffer
-	handler := WithRequestLogging((googleSignIn{store: store}).routes(NewHandler(db)),
+	handler := WithRequestLogging(reports,
 		slog.New(slog.NewJSONHandler(&logs, nil)), time.Hour)
 	get := func(path string, signedIn bool, status int) *httptest.ResponseRecorder {
 		t.Helper()
 		logs.Reset()
 		request := httptest.NewRequest(http.MethodGet, path, nil)
 		if signedIn {
-			request.AddCookie(&http.Cookie{Name: sessionCookie, Value: token})
+			request.Header.Set(accessAssertion, token)
 		}
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, request)
@@ -77,7 +75,7 @@ func TestHotSheetAccess(t *testing.T) {
 		return w
 	}
 	const download = "/hot-sheet/download?product_line="
-	get(download+"BAS", false, http.StatusSeeOther)
+	get(download+"BAS", false, http.StatusUnauthorized)
 	get(download+"BAS", true, http.StatusNotFound)
 	grant(access.SalesScope{Sources: []string{"", "BAS", "NON"}})
 	get(download+"BAS", true, http.StatusNotFound)
@@ -153,4 +151,8 @@ func TestHotSheetAccess(t *testing.T) {
 	get(download+"ASC", true, http.StatusOK)
 	grant(access.SalesScope{})
 	get(download+"BAS", true, http.StatusNotFound)
+	if err := store.SetApproval(ctx, email, "", false); err != nil {
+		t.Fatal(err)
+	}
+	get(download+"BAS", true, http.StatusForbidden)
 }

@@ -1,4 +1,4 @@
-// Command manage-access manages Google account approvals and sales-source grants.
+// Command manage-access manages Cloudflare account approvals and sales-source grants.
 package main
 
 import (
@@ -17,7 +17,7 @@ import (
 // main validates flags and runs the requested access administration command.
 func main() {
 	database := flag.String("access-db", "", "path to the server's separate access database")
-	subject := flag.String("google-account-id", "", "Google account ID confirmed through a work channel, for approval only")
+	subject := flag.String("cloudflare-subject", "", "optionally bind a verified Cloudflare subject at approval time")
 	var scope access.SalesScope
 	flag.BoolVar(&scope.All, "all-sources", false, "grant all reportable sources, for set-sources only")
 	flag.Func("source", "grant an exact source code; repeat as needed or use -source= for (Blank)", func(code string) error {
@@ -27,7 +27,7 @@ func main() {
 	flag.Usage = func() {
 		if _, err := fmt.Fprintln(flag.CommandLine.Output(), `Usage:
   manage-access -access-db PATH list
-  manage-access -access-db PATH [-google-account-id ID] approve EMAIL
+  manage-access -access-db PATH [-cloudflare-subject SUBJECT] approve EMAIL
   manage-access -access-db PATH revoke EMAIL
   manage-access -access-db PATH [-all-sources | -source CODE ...] set-sources EMAIL
   Use set-sources without grant flags to clear the account's sources.`); err != nil {
@@ -67,7 +67,11 @@ func run(database, action, email, subject string, scope access.SalesScope) (err 
 			return err
 		}
 		for _, account := range accounts {
-			fmt.Printf("%s\t%s\n", account.Email, describeScope(account.Scope))
+			status := "bound"
+			if account.Pending {
+				status = "pending"
+			}
+			fmt.Printf("%s\t%s\t%s\n", account.Email, status, describeScope(account.Scope))
 		}
 		return nil
 	case "set-sources":

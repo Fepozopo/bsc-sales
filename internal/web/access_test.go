@@ -5,13 +5,12 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/Fepozopo/bsc-sales/internal/access"
 )
 
-// TestReportAccess checks scope at each reporting entry point using real sessions
-// for two approved accounts, including a grant change during an existing session.
+// TestReportAccess checks scope at each reporting entry point with signed
+// assertions for two approved accounts and grant changes using the same token.
 func TestReportAccess(t *testing.T) {
 	ctx := t.Context()
 	db := testDB(t)
@@ -35,16 +34,13 @@ VALUES ('000101', 'CM', '2026-11-01', '00042', 'Review-only customer name',
 	})
 
 	const northEmail = "north@example.com"
+	handler, signer := testAccess(t, NewHandler(db), store)
 	tokens := make(map[string]string)
 	for _, email := range []string{northEmail, "direct@example.com"} {
 		if err := store.SetApproval(ctx, email, email, true); err != nil {
 			t.Fatal(err)
 		}
-		token, err := store.CreateSession(ctx, email, email, false, time.Now().Add(time.Hour))
-		if err != nil {
-			t.Fatal(err)
-		}
-		tokens[email] = token
+		tokens[email] = testAccessToken(t, signer, email, email, nil)
 	}
 	north, direct := tokens[northEmail], tokens["direct@example.com"]
 	grant := func(email string, scope access.SalesScope) {
@@ -54,24 +50,21 @@ VALUES ('000101', 'CM', '2026-11-01', '00042', 'Review-only customer name',
 		}
 	}
 	grant("direct@example.com", access.SalesScope{Sources: []string{"DIRECT", ""}})
-	handler := (googleSignIn{store: store}).routes(NewHandler(db))
 	get := func(token, path string, status int) string {
 		t.Helper()
 		r := httptest.NewRequest(http.MethodGet, path, nil)
-		r.AddCookie(&http.Cookie{Name: sessionCookie, Value: token})
+		r.Header.Set(accessAssertion, token)
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, r)
 		if w.Code != status {
 			t.Fatalf("%s: got status %d, want %d", path, w.Code, status)
 		}
-		if status == http.StatusSeeOther && w.Header().Get("Location") != "/login" {
-			t.Fatalf("%s: redirected to %q, want /login", path, w.Header().Get("Location"))
-		}
 		return w.Body.String()
 	}
 
-	get("unapproved", "/invoices/000101", http.StatusSeeOther)
-	get("unapproved", "/sales-trends?year=2026&compare=2024", http.StatusSeeOther)
+	unapproved := testAccessToken(t, signer, "unapproved@example.com", "unapproved", nil)
+	get(unapproved, "/invoices/000101", http.StatusForbidden)
+	get(unapproved, "/sales-trends?year=2026&compare=2024", http.StatusForbidden)
 	requireText(t, get(north, "/sales-trends?year=2026&compare=2024", http.StatusOK), "isn’t enough sales history")
 	body := get(north, "/invoices?source=NORTH", http.StatusOK)
 	requireText(t, body, `Total sales <strong>$0.00</strong>`)

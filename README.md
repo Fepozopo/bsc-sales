@@ -10,60 +10,64 @@ Use Go 1.27.5 or newer. Pass the path to an existing, migrated SQLite database w
 go run ./cmd/server -local-preview -database /path/to/private/history.sqlite
 ```
 
-Open [http://127.0.0.1:8080](http://127.0.0.1:8080). Press Ctrl+C to stop. This explicit preview mode has no sign-in. The server binds to loopback and opens the sales database read-only.
+Open [http://127.0.0.1:8080](http://127.0.0.1:8080). Press Ctrl+C to stop. This explicit preview mode has no sign-in. The server binds to loopback and opens the sales database read-only. Never point a tunnel at `-local-preview`.
 
-## Test Google sign-in locally
+## Run with Cloudflare Access
 
-1. In [Google Auth Platform](https://console.cloud.google.com/auth/overview), configure the app's branding and audience. Choose **External** if testers use Google accounts outside your Google Workspace organization, and add test users in Google if your app's testing configuration requires it.
-2. Under **Clients**, create an OAuth client of type **Web application**. Add `http://localhost:8080/auth/google/callback` as an **Authorized redirect URI**, then download the client JSON file.
-3. Move the downloaded file out of `Downloads` and save it as `~/.config/bsc-sales/google-oauth-client.json`, outside the repository. The file contains the client secret; keep it private. On macOS, you can set owner-only permissions with `chmod 700 ~/.config/bsc-sales` for the directory and `chmod 600 ~/.config/bsc-sales/google-oauth-client.json` for the file.
+Sales Explorer uses Cloudflare Access with email one-time PINs for sign-in at [bscsalesexplorer.com](https://bscsalesexplorer.com/). Sales Explorer stores account approvals and sales-source grants separately in `.local/access.sqlite`.
 
-### Start or restart the server with Google sign-in
+### Configure Access and Tunnel
 
-Stop the old server with Ctrl+C. From the repository root, run the following. It uses `jq` (`brew install jq` if needed) to read the credentials from the downloaded JSON without copying secret values into your shell history:
+1. Create a [self-hosted Access application](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/) for the whole hostname with no path restriction.
+2. In the app's login methods, turn off accepting all available identity providers and select only [One-time PIN](https://developers.cloudflare.com/cloudflare-one/integrations/identity-providers/one-time-pin/). Attach the **BSC Sales Explorer** Allow policy and list each authorized email as an exact Include rule. Leave Bypass and Service Auth policies out of the app. Record the team domain and the app's Application Audience (AUD) tag.
+3. Configure the named Cloudflare Tunnel to route the hostname to `http://127.0.0.1:8080`. Under the route's origin settings, enable [Protect with Access](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/configure-tunnels/origin-parameters/#access), using the same team name and app AUD tag. Save the connector token in `.local/cloudflare-tunnel.token` with owner-only permissions. Git ignores `.local/`.
+
+### Start the server and tunnel
+
+Existing Cloudflare approvals and grants are upgraded in place. If `.local/access.sqlite` is still the Google sign-in database, stop the old server and move that file to a private backup path before starting. The server creates a fresh `.local/access.sqlite` with owner-only permissions. Pre-approve each user's email and assign their sales-source grants again. Keep using the existing `.local/history.sqlite` reporting database.
+
+Save your team domain and AUD tag once in `.local/cloudflare.env`. This file is ignored by Git and loaded by the launch script as shell settings:
 
 ```sh
-(
-  oauth_json="$HOME/.config/bsc-sales/google-oauth-client.json"
-  GOOGLE_CLIENT_ID="$(jq -er '.web.client_id' "$oauth_json")" &&
-  GOOGLE_CLIENT_SECRET="$(jq -er '.web.client_secret' "$oauth_json")" &&
-  export GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET &&
-  go run ./cmd/server -database .local/history.sqlite -access-db .local/access.sqlite
-)
+CF_ACCESS_TEAM_DOMAIN='https://your-team.cloudflareaccess.com'
+CF_ACCESS_AUD='your-application-aud-tag'
 ```
 
-Open [http://localhost:8080](http://localhost:8080), using `localhost` rather than `127.0.0.1` so the callback matches. Approvals persist in `.local/access.sqlite`; you don’t need to reapprove accounts after restarting.
+Then start the authenticated server from the repository root:
 
-### Manage Google accounts and sales-source grants
+```sh
+./scripts/run-cloudflare.sh
+```
 
-From the repository root, approve the exact Google sign-in email:
+Once the server is listening, start the tunnel from the repository root in a second terminal:
+
+```sh
+cloudflared tunnel run --token-file .local/cloudflare-tunnel.token
+```
+
+Open [bscsalesexplorer.com](https://bscsalesexplorer.com/) to sign in. To stop serving the app, press Ctrl+C in the tunnel terminal, then in the server terminal.
+
+### Enroll users and assign grants
+
+Add the user's individual work email to the Cloudflare Allow policy. Pre-approve that same email in Sales Explorer and assign its grants before asking the user to sign in. A new approval starts with no grants.
 
 ```sh
 go run ./cmd/manage-access -access-db .local/access.sqlite approve teammate@example.com
+go run ./cmd/manage-access -access-db .local/access.sqlite -source BSC set-sources teammate@example.com
+go run ./cmd/manage-access -access-db .local/access.sqlite list
 ```
 
-For a Google Account created with an email that Google does not host, have the teammate try signing in and send the **Google account ID** displayed on the access-denied page through a trusted work channel. Bind the confirmed ID to their approval:
+The approval is `pending` until the first verified Cloudflare sign-in for that email. Sales Explorer then saves the subject automatically and `list` shows `bound`. If the same email later presents a different subject, revoke the old approval, verify who should have access, then approve the email again and reassign its grants.
 
-```sh
-go run ./cmd/manage-access -access-db .local/access.sqlite \
-  -google-account-id ACCOUNT_ID approve teammate@example.com
-```
+`set-sources` replaces the entire grant. Use exact, case-sensitive source codes, `-source=` to include **(Blank)**, `-all-sources` to grant all reportable sources, or no source flags to clear the grant. The next request uses the new grants.
 
-For Gmail and Google Workspace identities, the app binds the approved address to the Google account ID on first sign-in. To revoke an approval and invalidate its sessions:
+### Revoke access
 
 ```sh
 go run ./cmd/manage-access -access-db .local/access.sqlite revoke teammate@example.com
 ```
 
-New and existing approvals without a grant can sign in but see no sales data. List approved accounts and their grants, then assign the exact, case-sensitive ERP source codes each account can see:
-
-```sh
-go run ./cmd/manage-access -access-db .local/access.sqlite list
-go run ./cmd/manage-access -access-db .local/access.sqlite \
-  -source OAT -source BSC set-sources teammate@example.com
-```
-
-`set-sources` replaces the entire grant. Use `-source=` to include **(Blank)**, `-all-sources` to grant all reportable sources, or no source flags to clear the grant. Existing sessions use the updated grant on their next request. Use synthetic data when testing access with other people.
+This removes the approval and all of its grants on the next request. To remove sign-in access as well, remove the address from the Cloudflare Allow policy and revoke the user's active Access sessions. A PIN proves control of the mailbox, and the subject identifies a user record in the Cloudflare organization. If a mailbox changes hands, revoke both kinds of access before enrolling the replacement.
 
 ## Reporting filters
 
@@ -75,9 +79,9 @@ go run ./cmd/manage-access -access-db .local/access.sqlite \
 
 ## Server logs
 
-The server writes structured JSON to stderr. It records startup and shutdown, server errors, unsuccessful Google sign-ins, Hot Sheet download outcomes, and requests that take at least one second. Request events include the matched route pattern, elapsed milliseconds, HTTP status when available, and the request ID also returned in `X-Request-ID`. Ordinary fast page views aren’t logged.
+The server writes structured JSON to stderr. It records startup and shutdown, server errors, rejected Cloudflare assertions and local approvals, Hot Sheet download outcomes, and requests that take at least one second. Request events include the matched route pattern, elapsed milliseconds, HTTP status when available, and the request ID also returned in `X-Request-ID`. Ordinary fast page views aren’t logged.
 
-Request logs omit raw URLs, query strings, account and sales record identifiers, cookie values, and OAuth codes and tokens. If a reverse proxy is added for the pilot, configure its logs separately to omit those details and let the host capture and rotate the server’s stderr.
+Request logs omit raw URLs, query strings, account and sales record identifiers, cookies, PINs, and authentication headers and tokens. Use Cloudflare Access logs to investigate PIN sign-in decisions.
 
 ## Map data
 
@@ -97,6 +101,14 @@ To regenerate the checked-in SVG paths and points from the same sources, run thi
 ```
 
 ## Development checks
+
+To test token validation, account enrollment, and report and Hot Sheet grants locally without a Cloudflare account or domain, run:
+
+```sh
+go test ./internal/web -run '^(TestCloudflareAccess|TestReportAccess|TestHotSheetAccess)$' -count=1
+```
+
+To run the full checks:
 
 ```sh
 go test ./...
