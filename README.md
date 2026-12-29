@@ -51,6 +51,16 @@ cloudflared tunnel run --token-file .local/cloudflare-tunnel.token
 
 Open [bscsalesexplorer.com](https://bscsalesexplorer.com/) to sign in. To stop serving the app, press Ctrl+C in the tunnel terminal, then in the server terminal.
 
+### Update the server on the VM
+
+After configuring `bsc-sales.service` to run the checkout's `.local/bsc-sales` binary with the authenticated settings above, run this on the VM as the checkout owner:
+
+```sh
+./scripts/update-server.sh
+```
+
+The script requires Go, Git, `flock` (from util-linux), and permission to restart the app service with `sudo`. It pulls with `--ff-only`, builds before replacing the executable, and restarts only `bsc-sales.service`. For a release with a reporting schema migration, use a maintenance window and a separate deployment procedure that [backs up both databases](#back-up-and-restore-the-databases) and applies the migration before starting the new release. After an update, sign in and open a known report.
+
 ### Enroll users and assign grants
 
 Add the user's individual work email to the Cloudflare Allow policy. Pre-approve that same email in Sales Explorer and assign its grants before asking the user to sign in. A new approval starts with no grants.
@@ -79,26 +89,13 @@ Back up both files: `.local/history.sqlite` contains invoices, the inventory sna
 
 ### Create a backup
 
-With the `sqlite3` CLI installed, run this from the repository root as a user with access to both files. If production uses different paths, use the files the production server actually opens.
+With the `sqlite3` CLI installed, run this from the repository root as a user with access to both `.local` databases:
 
 ```sh
-(
-  set -eu
-  umask 077
-  repo="$PWD"
-  backup_dir="$(mktemp -d "$HOME/bsc-sales-backup-$(date -u +%Y%m%dT%H%M%SZ).XXXXXX")"
-  cd "$backup_dir"
-
-  for db in history.sqlite access.sqlite; do
-    sqlite3 -readonly -bail "$repo/.local/$db" '.timeout 5000' ".backup $db"
-    [ -s "$db" ]
-    [ "$(sqlite3 -bail "$db" 'PRAGMA journal_mode=DELETE;')" = delete ]
-    [ "$(sqlite3 -readonly -bail "$db" 'PRAGMA integrity_check;')" = ok ]
-  done
-
-  printf 'Verified backups: %s\n' "$backup_dir"
-)
+./scripts/backup-databases.sh
 ```
+
+The script creates a timestamped private backup directory in `$HOME` by default. To stage it in a different existing directory, pass that path as the first argument.
 
 SQLite's `.backup` captures a consistent copy of each database, including committed changes still in its write-ahead log. The server can keep running. The command switches only the backup copies out of WAL mode so each can be transferred as a standalone file. Copy `history.sqlite` and `access.sqlite` from the printed directory to protected off-host storage, such as a private, encrypted bucket with access limited to backup operators. Do not transfer any `-wal` or `-shm` files. Confirm both database files arrived before removing the VM's staging copies. A copy left on the VM won't help if the VM is lost.
 
