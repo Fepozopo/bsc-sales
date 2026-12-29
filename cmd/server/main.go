@@ -27,13 +27,15 @@ const (
 	slowRequest  = time.Second
 )
 
-// main reads the required database flag and serves until interrupted.
+// main reads the database flags and either checks the files or serves until interrupted.
 func main() {
 	database := flag.String("database", "", "path to an existing, migrated private SQLite database")
 	accessDB := flag.String("access-db", "", "path to the separate Cloudflare Access approval database")
 	preview := flag.Bool("local-preview", false, "allow unauthenticated reports on loopback only")
+	checkDatabases := flag.Bool("check-databases", false, "check both database files without serving; may upgrade the access schema")
 	flag.Parse()
-	if *database == "" || (*accessDB == "" && !*preview) || (*accessDB != "" && *preview) || flag.NArg() != 0 {
+	if *database == "" || (*accessDB == "" && !*preview) || (*accessDB != "" && *preview) ||
+		(*checkDatabases && *preview) || flag.NArg() != 0 {
 		flag.Usage()
 		os.Exit(2)
 	}
@@ -41,15 +43,16 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
-	if err := run(ctx, *database, *accessDB, logger); err != nil {
+	if err := run(ctx, *database, *accessDB, *checkDatabases, logger); err != nil {
 		logger.Error("server_failed", "error", err)
 		os.Exit(1)
 	}
 }
 
-// run serves read-only reports on loopback until ctx is canceled and writes
-// operational events to logger. An empty accessDB selects local preview mode.
-func run(ctx context.Context, database, accessDB string, logger *slog.Logger) (err error) {
+// run opens the reporting database and, outside preview mode, the access database.
+// When checkDatabases is true, it returns before configuring Access or listening.
+// Otherwise it serves on loopback until ctx is canceled and logs operational events.
+func run(ctx context.Context, database, accessDB string, checkDatabases bool, logger *slog.Logger) (err error) {
 	db, err := openDatabase(ctx, database)
 	if err != nil {
 		return err
@@ -76,6 +79,13 @@ func run(ctx context.Context, database, accessDB string, logger *slog.Logger) (e
 			return fmt.Errorf("open access database: %w", openErr)
 		}
 		defer func() { err = errors.Join(err, store.Close()) }()
+		if checkDatabases {
+			// Exercise the approvals and grants query as well as opening the store.
+			if _, err := store.ListAccounts(ctx); err != nil {
+				return fmt.Errorf("read access approvals and grants: %w", err)
+			}
+			return nil
+		}
 		handler, err = web.WithCloudflareAccess(ctx, web.NewHandler(db), store,
 			os.Getenv("CF_ACCESS_TEAM_DOMAIN"), os.Getenv("CF_ACCESS_AUD"))
 		if err != nil {

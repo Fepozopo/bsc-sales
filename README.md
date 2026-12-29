@@ -101,6 +101,16 @@ SQLite's `.backup` captures a consistent copy of each database, including commit
 
 ### Restore and verify
 
+To rehearse a restore without changing production, pass a directory containing both files from one backup run:
+
+```sh
+./scripts/verify-restore.sh "/path/to/bsc-sales-backup"
+```
+
+The script requires `sqlite3`, [Goose](#install-goose), and Go. It checks private temporary copies, applies pending reporting migrations to the copy, and checks that the server can open both databases and read access grants without starting HTTP or contacting Cloudflare. It removes the temporary copies on success, failure, or interruption. Run it against a downloaded backup to verify that the off-host copy is usable.
+
+For an actual restore:
+
 1. Restore both files from the same backup run into a fresh private directory. Leave the original files in place until recovery is verified. Set each restored file to `0600` and give ownership to the user that runs Sales Explorer. Run `PRAGMA integrity_check;` on each restored file and confirm both return `ok`.
 2. Apply any pending Goose migrations to the restored reporting database before opening it with the deployed app version. Enable WAL on the restored reporting database with `sqlite3 /path/to/restored/history.sqlite 'PRAGMA journal_mode=WAL;'` and confirm it returns `wal`. If replacing files on the same VM, stop the server and any import or access-management commands before switching paths. Start Sales Explorer against the restored paths.
 3. Before reopening the site to users, reconcile restored approvals and grants with the current intended access, especially revocations made after the backup. Verify a known invoice, the inventory and invoice coverage dates, and a sign-in with the expected sales-source permissions.
