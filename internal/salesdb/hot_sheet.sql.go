@@ -160,8 +160,8 @@ const listMonthlyInventoryDemand = `-- name: ListMonthlyInventoryDemand :many
 SELECT i.sku, CAST(substr(o.invoice_date, 1, 7) AS TEXT) AS invoice_month,
        CAST(sum(l.quantity_shipped) AS INTEGER) AS shipped
 FROM sku_inventory i
-JOIN order_lines l ON l.item_code COLLATE NOCASE = i.sku
-JOIN orders o ON o.order_id = l.order_id
+CROSS JOIN order_lines l ON l.item_code COLLATE NOCASE = i.sku
+CROSS JOIN orders o ON o.order_id = l.order_id
 WHERE i.product_line = ?1
   AND o.erp_invoice_type = 'IN'
   AND o.invoice_date >= ?2 AND o.invoice_date < ?3
@@ -183,6 +183,8 @@ type ListMonthlyInventoryDemandRow struct {
 // Warehouse demand spans all sales sources. QuantityShipped already includes
 // kit components. Sage reports returned quantities separately from sold units,
 // so credit memos and other non-shipment documents do not reduce demand.
+// CROSS JOIN keeps SQLite from pairing each inventory SKU with all shipment
+// orders before looking up matching lines when planner statistics are present.
 func (q *Queries) ListMonthlyInventoryDemand(ctx context.Context, arg ListMonthlyInventoryDemandParams) ([]ListMonthlyInventoryDemandRow, error) {
 	rows, err := q.db.QueryContext(ctx, listMonthlyInventoryDemand, arg.ProductLine, arg.DateFrom, arg.DateBefore)
 	if err != nil {
