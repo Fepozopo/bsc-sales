@@ -71,6 +71,43 @@ go run ./cmd/manage-access -access-db .local/access.sqlite revoke teammate@examp
 
 This removes the approval and all of its grants on the next request. To remove sign-in access as well, remove the address from the Cloudflare Allow policy and revoke the user's active Access sessions. A PIN proves control of the mailbox, and the subject identifies a user record in the Cloudflare organization. If a mailbox changes hands, revoke both kinds of access before enrolling the replacement.
 
+## Back up and restore the databases
+
+Back up both files: `.local/history.sqlite` contains invoices, the inventory snapshot, and invoice coverage; `.local/access.sqlite` contains account approvals and sales-source grants. Back them up daily after the usual imports and take an extra backup before a schema migration or a large backfill. Start with 14 daily and four weekly copies, and verify a replacement before deleting older backups.
+
+### Create a backup
+
+From the repository root, run this as a user with access to both files. If production uses different paths, use the files the production server actually opens.
+
+```sh
+(
+  set -eu
+  umask 077
+  repo="$PWD"
+  backup_dir="$(mktemp -d "$HOME/bsc-sales-backup-$(date -u +%Y%m%dT%H%M%SZ).XXXXXX")"
+  cd "$backup_dir"
+
+  for db in history.sqlite access.sqlite; do
+    sqlite3 -readonly -bail "$repo/.local/$db" '.timeout 5000' ".backup $db"
+    [ -s "$db" ]
+    [ "$(sqlite3 -bail "$db" 'PRAGMA journal_mode=DELETE;')" = delete ]
+    [ "$(sqlite3 -readonly -bail "$db" 'PRAGMA integrity_check;')" = ok ]
+  done
+
+  printf 'Verified backups: %s\n' "$backup_dir"
+)
+```
+
+SQLite's `.backup` captures a consistent copy of each database, including committed changes still in its write-ahead log. The server can keep running. The command switches only the backup copies out of WAL mode so each can be transferred as a standalone file. Copy `history.sqlite` and `access.sqlite` from the printed directory to protected off-host storage, such as a private, encrypted bucket with access limited to backup operators. Do not transfer any `-wal` or `-shm` files. Confirm both database files arrived before removing the VM's staging copies. A copy left on the VM won't help if the VM is lost.
+
+### Restore and verify
+
+1. Restore both files from the same backup run into a fresh private directory. Leave the original files in place until recovery is verified. Set each restored file to `0600` and give ownership to the user that runs Sales Explorer. Run `PRAGMA integrity_check;` on each restored file and confirm both return `ok`.
+2. Apply any pending Goose migrations to the restored reporting database before opening it with the deployed app version. Enable WAL on the restored reporting database with `sqlite3 /path/to/restored/history.sqlite 'PRAGMA journal_mode=WAL;'` and confirm it returns `wal`. If replacing files on the same VM, stop the server and any import or access-management commands before switching paths. Start Sales Explorer against the restored paths.
+3. Before reopening the site to users, reconcile restored approvals and grants with the current intended access, especially revocations made after the backup. Verify a known invoice, the inventory and invoice coverage dates, and a sign-in with the expected sales-source permissions.
+
+Test a restore before launch and periodically afterward. Saving a verified `history.sqlite` backup is also how to seed a new VM without replaying the historical Excel imports.
+
 ## Reporting filters
 
 - **Invoices** supports an exact customer or invoice number, a partial customer name, a partial salesperson name or number, and a complete case-insensitive SKU. Invoice lists show 50 at a time, newest first; the count and sales total include every match. The item filter sums matching lines; opening the document shows its full total and all lines. When an exported invoice number is reused, the report links include the ERP document type.
