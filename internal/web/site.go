@@ -31,10 +31,12 @@ var templates = template.Must(template.New("").Funcs(template.FuncMap{
 	"quantity":   quantity,
 }).ParseFS(assets, "templates/*.html"))
 
-// site serves the home screen and reports, using generated SQLite queries for report data.
+// site serves reports from SQLite and shares the Hot Sheet download limits across requests.
 type site struct {
-	db      *sql.DB
-	queries *salesdb.Queries
+	db                   *sql.DB
+	queries              *salesdb.Queries
+	hotSheetRequests     chan struct{}
+	hotSheetDownloadSlot chan struct{}
 }
 
 // headerData holds the title, navigation state, and signed-in account for a page.
@@ -112,9 +114,15 @@ type inactiveCustomersPage struct {
 	Pager     reportPage
 }
 
-// NewHandler serves assets and reports from db using the grant attached by sign-in middleware.
+// NewHandler serves assets and reports from db using the grant attached by sign-in
+// middleware. Hot Sheet downloads through this handler share one download slot.
 func NewHandler(db *sql.DB) http.Handler {
-	s := site{db: db, queries: salesdb.New(db)}
+	s := site{
+		db:                   db,
+		queries:              salesdb.New(db),
+		hotSheetRequests:     make(chan struct{}, hotSheetRequestLimit),
+		hotSheetDownloadSlot: make(chan struct{}, 1),
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", home)
 	mux.HandleFunc("GET /invoices", s.listInvoices)

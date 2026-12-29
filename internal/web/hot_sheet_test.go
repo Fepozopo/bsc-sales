@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Fepozopo/bsc-sales/internal/access"
@@ -155,4 +156,50 @@ func TestHotSheetAccess(t *testing.T) {
 		t.Fatal(err)
 	}
 	get(download+"BAS", true, http.StatusForbidden)
+}
+
+// TestHotSheetDownloadQueue verifies that queued requests time out and excess
+// requests get an immediate retry response without reaching the reporting database.
+func TestHotSheetDownloadQueue(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := site{
+			hotSheetRequests:     make(chan struct{}, hotSheetRequestLimit),
+			hotSheetDownloadSlot: make(chan struct{}, 1),
+		}
+		// Hold the slot to represent a download already in progress.
+		s.hotSheetRequests <- struct{}{}
+		s.hotSheetDownloadSlot <- struct{}{}
+
+		download := func() *httptest.ResponseRecorder {
+			request := httptest.NewRequest(http.MethodGet, "/hot-sheet/download?product_line=BAS", nil)
+			response := httptest.NewRecorder()
+			serveAccountReports(response, request, http.HandlerFunc(s.downloadHotSheet),
+				access.Account{Scope: access.SalesScope{All: true}})
+			return response
+		}
+		const waitingRequests = 3
+		waiting := make(chan *httptest.ResponseRecorder, waitingRequests)
+		start := time.Now()
+		for range waitingRequests {
+			go func() { waiting <- download() }()
+		}
+		synctest.Wait()
+
+		overflow := download()
+		if overflow.Code != http.StatusServiceUnavailable || overflow.Header().Get("Retry-After") != "5" {
+			t.Fatalf("overflow got status %d and Retry-After %q; want 503 and 5", overflow.Code, overflow.Header().Get("Retry-After"))
+		}
+		if elapsed := time.Since(start); elapsed != 0 {
+			t.Fatalf("overflow waited %v; want an immediate response", elapsed)
+		}
+		for range waitingRequests {
+			response := <-waiting
+			if response.Code != http.StatusServiceUnavailable {
+				t.Fatalf("queued download got status %d; want 503", response.Code)
+			}
+		}
+		if elapsed := time.Since(start); elapsed != 20*time.Second {
+			t.Fatalf("queued downloads waited %v; want 20 seconds", elapsed)
+		}
+	})
 }

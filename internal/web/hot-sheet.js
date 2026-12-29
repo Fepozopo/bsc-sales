@@ -5,7 +5,7 @@ const button = form.querySelector('button[type="submit"]');
 const downloadStatus = document.querySelector("#hot-sheet-status");
 const objectURLLifetime = 60_000;
 
-/** Handles a valid submit event, keeping one workbook request in flight. */
+/** Handles a valid submit event, keeping one workbook request in flight on this page. */
 async function downloadHotSheet(event) {
   event.preventDefault();
   if (button.disabled) {
@@ -24,6 +24,12 @@ async function downloadHotSheet(event) {
     if (response.redirected) {
       downloadStatus.classList.add("form-error");
       downloadStatus.textContent = "Your session may have expired. Reload this page to sign in again.";
+      return;
+    }
+    // A full or timed-out server queue is temporary; let the user retry.
+    if (response.status === 503) {
+      downloadStatus.classList.add("form-error");
+      downloadStatus.textContent = "Hot Sheet downloads are busy. Please try again in a few seconds.";
       return;
     }
 

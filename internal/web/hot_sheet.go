@@ -15,7 +15,11 @@ import (
 	"github.com/Fepozopo/bsc-sales/internal/salesdb"
 )
 
-const hotSheetDownloadRoute = "GET /hot-sheet/download"
+const (
+	hotSheetDownloadRoute = "GET /hot-sheet/download"
+	hotSheetRequestLimit  = 4 // One active download and up to three waiting.
+	hotSheetWaitLimit     = 20 * time.Second
+)
 
 // hotSheetSources maps each reportable Hot Sheet product line to the account
 // sales-source grant required to download it. NON is intentionally unmapped.
@@ -93,16 +97,43 @@ func (s site) hotSheet(w http.ResponseWriter, r *http.Request) {
 	render(w, "hot-sheet.html", page)
 }
 
-// downloadHotSheet rechecks the product-line grant before querying any data,
-// then sends a private attachment from the selected inventory snapshot.
+// downloadHotSheet rechecks the product-line grant, waits for the shared
+// download slot, then builds and sends a private attachment.
 func (s site) downloadHotSheet(w http.ResponseWriter, r *http.Request) {
 	lines := r.URL.Query()["product_line"]
 	if len(lines) != 1 || !canViewInventory(reportAccount(r).Scope, lines[0]) {
 		http.NotFound(w, r)
 		return
 	}
+
+	select {
+	case s.hotSheetRequests <- struct{}{}:
+		defer func() { <-s.hotSheetRequests }()
+	default:
+		hotSheetBusy(w)
+		return
+	}
+
+	ctx := r.Context()
+	wait, cancel := context.WithTimeout(ctx, hotSheetWaitLimit)
+	defer cancel()
+	// Wait before loading inventory, and keep the slot until the workbook
+	// buffer has been sent so a slow download cannot accumulate buffers.
+	select {
+	case s.hotSheetDownloadSlot <- struct{}{}:
+		defer func() { <-s.hotSheetDownloadSlot }()
+	case <-wait.Done():
+	}
+	if wait.Err() != nil {
+		if ctx.Err() == nil {
+			hotSheetBusy(w)
+		}
+		return
+	}
+	cancel()
+
 	line := lines[0]
-	input, err := s.hotSheetInput(r.Context(), line)
+	input, err := s.hotSheetInput(ctx, line)
 	if errors.Is(err, sql.ErrNoRows) {
 		http.NotFound(w, r)
 		return
@@ -111,7 +142,7 @@ func (s site) downloadHotSheet(w http.ResponseWriter, r *http.Request) {
 		serverError(w, "load_hot_sheet_input", err)
 		return
 	}
-	workbook, err := hotsheet.Workbook(r.Context(), input)
+	workbook, err := hotsheet.Workbook(ctx, input)
 	if err != nil {
 		serverError(w, "build_hot_sheet_workbook", err)
 		return
@@ -125,6 +156,13 @@ func (s site) downloadHotSheet(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodHead {
 		_, _ = workbook.WriteTo(w)
 	}
+}
+
+// hotSheetBusy tells the client to retry when no download slot is available.
+func hotSheetBusy(w http.ResponseWriter) {
+	const retryAfterSeconds = "5"
+	w.Header().Set("Retry-After", retryAfterSeconds)
+	http.Error(w, "Hot Sheet downloads are busy. Please try again in a few seconds.", http.StatusServiceUnavailable)
 }
 
 // hotSheetInput loads the selected line's inventory and aggregated demand in one
