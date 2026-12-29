@@ -125,37 +125,26 @@ Request logs omit raw URLs, query strings, account and sales record identifiers,
 
 ## Import and update data
 
-Run these commands from the repository root with the [Goose CLI](#install-goose) installed. On a hosted VM, upload the ERP exports over SFTP to a private directory, then run the import commands on the VM against the same reporting database the server opens. `data_exports/` is ignored by Git; supply your own files for the examples below.
+Run these commands from the repository root against an existing, migrated reporting database. On a hosted VM, upload the ERP exports over SFTP to a private directory, then run the import commands on the VM against the same reporting database the server opens. The scripts below use `.local/history.sqlite`; run schema migrations separately during deployment. `data_exports/` is ignored by Git; supply your own files for the examples below.
 
 ### Update invoice data
 
 Substitute the path to your new data-only invoice export and the last date you can confirm invoice data is complete through:
 
 ```sh
-db=".local/history.sqlite"
-export_file="/path/to/new-invoices.xlsx"
-through="YYYY-MM-DD"
-
-goose -dir db/migrations -env=none sqlite3 "$db" up
-go run ./cmd/import-sales -database "$db" "$export_file"
-go run ./cmd/import-sales -database "$db" -commit -complete-through "$through" "$export_file"
+./scripts/import-invoices.sh --complete-through YYYY-MM-DD "/path/to/new-invoices.xlsx"
 ```
 
-Review the read-only preview for new, unchanged, or conflicting invoices. The commit command previews the batch again and asks you to type `commit` before writing. If the export spans several workbooks, pass them together to both commands. Overlapping exports are fine when they include the complete set of lines for each invoice: unchanged invoices are skipped, and conflicting invoices block the batch.
+Review the preview for new, unchanged, or conflicting invoices and type `commit` only when ready to write. If the export spans several workbooks, pass them together after the coverage option. Overlapping exports are fine when they include the complete set of lines for each invoice: unchanged invoices are skipped, and conflicting invoices block the batch.
 
-Every commit requires one coverage choice. Use `-complete-through` only when you can confirm the database covers the entire day. For a backfill or partial export that doesn’t establish coverage, replace `-complete-through "$through"` with `-no-coverage-change`. You can also replay an unchanged export to confirm coverage without adding invoices. Failed commits leave coverage unchanged, and an older date cannot move it backward.
+Every commit requires one coverage choice. Use `--complete-through` only when you can confirm the database covers the entire day. For a backfill or partial export that doesn’t establish coverage, replace `--complete-through YYYY-MM-DD` with `--no-coverage-change`. You can also replay an unchanged export to confirm coverage without adding invoices. Failed commits leave coverage unchanged, and an older date cannot move it backward.
 
 ### Refresh the Hot Sheet
 
-Apply the Goose migrations to the private reporting database, then preview and commit the full Sage **Item Listing With Sales History** workbook:
+Preview and commit the full Sage **Item Listing With Sales History** workbook:
 
 ```sh
-db=".local/history.sqlite"
-export_file="/path/to/IM_ItemListingWithSalesHist.xlsx"
-
-goose -dir db/migrations -env=none sqlite3 "$db" up
-go run ./cmd/import-inventory -database "$db" "$export_file"
-go run ./cmd/import-inventory -database "$db" -commit "$export_file"
+./scripts/refresh-hot-sheet.sh "/path/to/IM_ItemListingWithSalesHist.xlsx"
 ```
 
 The preview shows the Sage I/M date, SKU counts by product line, and additions/removals. Type `commit` to publish the validated full snapshot. An older report cannot replace a newer one. The web server reads the snapshot without write access.
