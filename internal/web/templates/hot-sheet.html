@@ -1,31 +1,44 @@
 {{template "header" .Header}}
-<h1>Hot Sheet</h1>
+<div class="page-intro">
+  <h1>Hot Sheet</h1>
+  <p class="muted">Download inventory, best sellers, and stockout forecasts by product line.</p>
+</div>
+<div class="panel hot-sheet-panel">
 {{if not .HasGrant}}
-<p>No Hot Sheet product lines are assigned to your account.</p>
+  <p>No Hot Sheet product lines are assigned to your account.</p>
 {{else if not .SnapshotDate}}
-<p>No inventory snapshot has been imported yet.</p>
+  <p>No inventory snapshot has been imported yet.</p>
 {{else}}
-{{if and .InvoiceThrough (ne .InvoiceThrough .SnapshotDate)}}
-<p>Inventory snapshot: <strong>{{.SnapshotDate}}</strong> · Invoice history through: <strong>{{.InvoiceThrough}}</strong></p>
-{{else}}
-<p>Inventory and invoice history through: <strong>{{.SnapshotDate}}</strong></p>
+  <dl class="metadata hot-sheet-dates">
+    {{if and .InvoiceThrough (ne .InvoiceThrough .SnapshotDate)}}
+    <div><dt>Inventory snapshot</dt><dd><time datetime="{{.SnapshotDate}}">{{.SnapshotDate}}</time></dd></div>
+    <div><dt>Invoice history through</dt><dd><time datetime="{{.InvoiceThrough}}">{{.InvoiceThrough}}</time></dd></div>
+    {{else}}
+    <div>
+      <dt>{{if .InvoiceThrough}}Inventory and invoice history through{{else}}Inventory snapshot{{end}}</dt>
+      <dd><time datetime="{{.SnapshotDate}}">{{.SnapshotDate}}</time></dd>
+    </div>
+    {{end}}
+  </dl>
+  {{if not .InvoiceThrough}}
+  <p class="muted hot-sheet-note">Invoice history is assumed current through the inventory snapshot date.</p>
+  {{end}}
+  {{if .ProductLines}}
+  <form id="hot-sheet-download" method="get" action="/hot-sheet/download">
+    <label for="hot-sheet-line">Product line</label>
+    <div class="field-action">
+      <select id="hot-sheet-line" name="product_line" required>
+        {{range .ProductLines}}<option value="{{.}}">{{.}}</option>{{end}}
+      </select>
+      <button type="submit">Download Excel</button>
+    </div>
+  </form>
+  <div id="hot-sheet-status" role="status"></div>
+  <p class="muted hot-sheet-note">Stockout forecasts use only complete months of warehouse demand through the earlier of the inventory and invoice dates.</p>
+  <script type="module" src="/hot-sheet.js"></script>
+  {{else}}
+  <p>The current snapshot contains none of your assigned product lines.</p>
+  {{end}}
 {{end}}
-{{if not .InvoiceThrough}}<p class="muted">Invoice history is assumed current through the inventory snapshot date.</p>{{end}}
-{{if .ProductLines}}
-<form id="hot-sheet-download" method="get" action="/hot-sheet/download">
-  <label for="hot-sheet-line">Product line</label>
-  <div class="field-action">
-    <select id="hot-sheet-line" name="product_line" required>
-      {{range .ProductLines}}<option value="{{.}}">{{.}}</option>{{end}}
-    </select>
-    <button type="submit">Download Excel</button>
-  </div>
-</form>
-<div id="hot-sheet-status" role="status"></div>
-<script type="module" src="/hot-sheet.js"></script>
-<p class="muted">Stockout forecasts use only complete months of warehouse demand through the earlier of the inventory and invoice dates.</p>
-{{else}}
-<p>The current snapshot contains none of your assigned product lines.</p>
-{{end}}
-{{end}}
+</div>
 {{template "footer"}}

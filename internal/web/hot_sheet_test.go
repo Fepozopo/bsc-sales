@@ -84,7 +84,8 @@ func TestHotSheetAccess(t *testing.T) {
 	get(download+"BAS", true, http.StatusNotFound)
 	grant(access.SalesScope{Sources: []string{"BSC"}})
 	body := get("/hot-sheet?source=ASC", true, http.StatusOK).Body.String()
-	requireText(t, body, "Inventory and invoice history through: <strong>2026-04-15</strong>", `<option value="BAS">`)
+	requireText(t, body, "<dt>Inventory snapshot</dt>", `<time datetime="2026-04-15">2026-04-15</time>`,
+		"Invoice history is assumed current through the inventory snapshot date.", `<option value="BAS">`)
 	requireText(t, body, `id="hot-sheet-download"`, `id="hot-sheet-status" role="status"`, `src="/hot-sheet.js"`)
 	excludeText(t, body, `<option value="ASC">`, `<option value="NON">`)
 	get("/hot-sheet.js", true, http.StatusOK)
@@ -171,7 +172,8 @@ func TestHotSheetAccess(t *testing.T) {
 	// the inventory snapshot or reporting a second month of zero shipments.
 	recordFixtureCoverage(t, db, "2026-01-31")
 	body = get("/hot-sheet", true, http.StatusOK).Body.String()
-	requireText(t, body, "Inventory snapshot: <strong>2026-04-15</strong>", "Invoice history through: <strong>2026-01-31</strong>")
+	requireText(t, body, `<dt>Inventory snapshot</dt><dd><time datetime="2026-04-15">2026-04-15</time>`,
+		`<dt>Invoice history through</dt><dd><time datetime="2026-01-31">2026-01-31</time>`)
 	checkWorkbook := func(months, onHand string) {
 		t.Helper()
 		book, err := excelize.OpenReader(get(download+"BAS", true, http.StatusOK).Body, excelize.Options{RawCellValue: true})
@@ -192,11 +194,12 @@ func TestHotSheetAccess(t *testing.T) {
 	}
 	recordFixtureCoverage(t, db, "2026-04-15")
 	body = get("/hot-sheet", true, http.StatusOK).Body.String()
-	requireText(t, body, "Inventory and invoice history through: <strong>2026-04-15</strong>")
+	requireText(t, body, "<dt>Inventory and invoice history through</dt>", `<time datetime="2026-04-15">2026-04-15</time>`)
 	excludeText(t, body, "assumed")
 	recordFixtureCoverage(t, db, "2026-04-30")
 	body = get("/hot-sheet", true, http.StatusOK).Body.String()
-	requireText(t, body, "Inventory snapshot: <strong>2026-04-15</strong>", "Invoice history through: <strong>2026-04-30</strong>")
+	requireText(t, body, `<dt>Inventory snapshot</dt><dd><time datetime="2026-04-15">2026-04-15</time>`,
+		`<dt>Invoice history through</dt><dd><time datetime="2026-04-30">2026-04-30</time>`)
 	checkWorkbook("3", "40")
 
 	// A successful backfill can invalidate the cache without extending coverage.

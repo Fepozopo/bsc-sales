@@ -150,6 +150,13 @@ button:hover { background: #064b48; }
 .page-jump button:hover { background: #eaf2f4; }
 .empty h2 { margin-top: 0; }
 .metadata { display: flex; flex-wrap: wrap; gap: 1rem 2rem; }
+.hot-sheet-panel { max-width: 34rem; }
+.hot-sheet-panel p { margin: .75rem 0 0; }
+.hot-sheet-panel > p:first-child { margin-top: 0; }
+.hot-sheet-dates { margin: 0; }
+.hot-sheet-dates dd { font-weight: 750; font-variant-numeric: tabular-nums; }
+.hot-sheet-note { font-size: .9rem; }
+#hot-sheet-download { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--border); }
 .invoice-metadata { margin-block: 1.35rem; }
 .invoice-amount { color: var(--accent); font-size: 1.25rem; font-weight: 750; font-variant-numeric: tabular-nums; }
 .invoice-destination { flex-basis: 100%; padding-top: .85rem; border-top: 1px solid var(--border); }
@@ -225,7 +232,7 @@ tfoot td { font-weight: 750; }
 }
 
 @media (max-width: 34rem) {
-  .home-search .field-action { align-items: stretch; flex-direction: column; }
+  .home-search .field-action, #hot-sheet-download .field-action { align-items: stretch; flex-direction: column; }
   .main-nav a { padding-inline: .55rem; }
   table small { white-space: normal; }
 }
