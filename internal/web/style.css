@@ -47,18 +47,18 @@ p { margin: 0 0 1rem; }
 .panel { padding: clamp(1rem, 2.4vw, 1.5rem); box-shadow: var(--shadow); }
 .page-intro { margin-bottom: 1.5rem; }
 .home-hero {
-  padding: clamp(1.5rem, 5vw, 3.75rem);
+  padding: clamp(1.25rem, 3vw, 2.25rem) clamp(1.5rem, 5vw, 3.75rem);
   border: 1px solid #c9e4dd;
   border-radius: 1.2rem;
   background: linear-gradient(115deg, #eff9f5, #dbefe9 72%, #d2e9ee);
   box-shadow: var(--shadow);
 }
-.home-hero h1 { max-width: 18ch; font-size: clamp(2.25rem, 6vw, 4rem); line-height: 1.04; text-wrap: balance; }
+.home-hero h1 { max-width: 24ch; font-size: clamp(2.25rem, 6vw, 4rem); line-height: 1.04; text-wrap: balance; }
 .eyebrow { margin-bottom: .75rem; color: var(--accent); font-size: .75rem; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; }
-.hero-intro { max-width: 52ch; color: var(--muted); font-size: 1.05rem; }
-.home-search { max-width: 38rem; margin-top: 1.75rem; }
+.hero-intro { color: var(--muted); font-size: 1.05rem; }
+.home-search { max-width: 38rem; margin-top: 1.25rem; }
 .home-search input, .home-search button { min-height: 3.25rem; padding-inline: 1rem; }
-.report-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: 1rem; }
+.report-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; }
 .report-cards a { display: grid; align-content: start; gap: .35rem; color: var(--ink); text-decoration: none; }
 .report-cards a:hover { border-color: var(--accent); background: #fbfefc; }
 .report-cards a:hover strong { text-decoration: underline; }
@@ -236,12 +236,14 @@ tfoot td { font-weight: 750; }
 }
 
 @media (max-width: 54rem) {
+  .report-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .map-layout { grid-template-columns: 1fr; }
   .masthead-email { display: none; }
 }
 
 @media (max-width: 34rem) {
+  .report-cards { grid-template-columns: 1fr; }
   .home-search .field-action, #hot-sheet-download .field-action { align-items: stretch; flex-direction: column; }
   .main-nav a { padding-inline: .55rem; }
   table small { white-space: normal; }
