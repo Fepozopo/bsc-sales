@@ -66,6 +66,10 @@ p { margin: 0 0 1rem; }
 .report-icon { width: 2.6rem; height: 2.6rem; margin-bottom: .45rem; padding: .55rem; border-radius: .6rem; color: var(--accent); background: var(--accent-soft); }
 .filters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: end; gap: 1rem; }
 .wide { grid-column: span 2; }
+.invoice-intro { margin-bottom: 1rem; }
+.invoice-intro p { margin-bottom: 0; }
+.invoice-filters { row-gap: .65rem; padding: 1rem; }
+.invoice-filters .form-actions { flex-wrap: wrap; font-size: .9rem; }
 label { display: block; font-size: .9rem; font-weight: 650; }
 input, select, button {
   min-height: 2.6rem;
@@ -136,7 +140,7 @@ button:hover { background: #064b48; }
 .summary { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .4rem 1rem; margin-block: 1.25rem .65rem; }
 .summary p { margin: 0; }
 .summary strong { color: var(--accent); font-size: 1.2rem; font-variant-numeric: tabular-nums; }
-.invoice-summary { justify-content: flex-start; gap: .4rem .65rem; margin-block: 1.5rem .85rem; }
+.invoice-summary { justify-content: flex-start; gap: .4rem .65rem; margin-block: 1rem .65rem; }
 .invoice-summary p { display: flex; align-items: baseline; gap: .5rem; padding: .45rem .85rem; border: 1px solid #c9e4dd; border-radius: .55rem; background: var(--accent-soft); color: var(--ink); }
 .pagination { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; margin-top: .75rem; font-size: .9rem; }
 .pagination + .table-frame { margin-top: .75rem; }
@@ -174,6 +178,7 @@ tbody tr:nth-child(even) { background: #f9fbfc; }
 tbody tr:hover, tbody tr:focus-within { background: #eff8f4; }
 table small { white-space: nowrap; }
 .invoice-results small { display: block; }
+.invoice-customer-name { font-weight: 650; }
 .invoice-results td.number { font-weight: 650; }
 .number { text-align: right; font-variant-numeric: tabular-nums; }
 .nowrap { white-space: nowrap; }
@@ -224,6 +229,11 @@ tfoot td { font-weight: 750; }
 .trends-plot text { fill: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; }
 .trends-plot rect { fill: var(--series); }
 .trends-zero { stroke: var(--muted); }
+
+@media (min-width: 65rem) {
+  /* Fit the three search fields on one row and the dates, source, and actions on the next. */
+  .invoice-filters { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+}
 
 @media (max-width: 54rem) {
   .filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
