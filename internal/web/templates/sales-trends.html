@@ -38,9 +38,9 @@
     <dt>{{.Through.Year}} net sales through <time datetime="{{.Through.Format "2006-01-02"}}">{{.Through.Format "Jan 2, 2006"}}</time></dt>
     <dd>{{money .Total}}</dd>
   </div>{{end}}
-  <div>
+  <div class="trends-change-summary">
     <dt>Change from {{.Compare}}</dt>
-    <dd>{{money .Change}}{{if .Percent}} <small>({{.Percent}})</small>{{end}}</dd>
+    <dd>{{template "trends-change" .}}</dd>
   </div>
 </dl>
 
@@ -79,9 +79,9 @@
         <tr>
           <th scope="row">{{.Name}}</th>
           {{range .Values}}
-          <td class="number">{{if .Included}}{{money .Sales}}{{if .Partial}} <small>Partial</small>{{end}}{{end}}</td>
+          <td class="number">{{if .Included}}{{money .Sales}}{{if .Partial}} <small class="trends-partial">Partial</small>{{end}}{{end}}</td>
           {{end}}
-          <td class="number">{{if and (index .Values 0).Included (index .Values 1).Included}}{{money .Change}}{{if .Percent}} <small>({{.Percent}})</small>{{end}}{{end}}</td>
+        <td class="number">{{if and (index .Values 0).Included (index .Values 1).Included}}{{template "trends-change" .}}{{end}}</td>
         </tr>
         {{end}}
       </tbody>
@@ -90,3 +90,7 @@
 </section>
 {{end}}
 {{template "footer"}}
+
+{{define "trends-change" -}}
+  {{if gt .Change 0}}+{{end}}{{money .Change}}{{if .Percent}} <small>({{.Percent}})</small>{{end}}
+{{- end}}

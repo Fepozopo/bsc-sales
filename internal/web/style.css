@@ -199,11 +199,18 @@ tfoot td { font-weight: 750; }
 .map-figure { margin: 0; }
 .sales-map { display: block; width: 100%; height: auto; background: #eff6f8; border-radius: .35rem; }
 .map-figure figcaption { margin-top: .65rem; font-size: .9rem; }
-.map-state path { fill: #dfebe9; stroke: #718d93; stroke-width: 1; }
-.map-state[data-shade="1"] path { fill: #c1e1d9; }
-.map-state[data-shade="2"] path { fill: #88c3b8; }
-.map-state[data-shade="3"] path { fill: #489a8d; }
-.map-state[data-shade="4"] path { fill: #087169; }
+.map-legend { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem 1rem; margin-bottom: .5rem; font-size: .85rem; }
+.map-legend > span, .map-scale { display: inline-flex; align-items: center; }
+.map-legend > span { gap: .35rem; }
+.map-scale { gap: .125rem; }
+.map-swatch { width: .8rem; height: .8rem; border: 1px solid #718d93; border-radius: .15rem; background: var(--map-shade); }
+/* The swatches and state fills share the same invoice-count shades. */
+.map-figure [data-shade="0"] { --map-shade: #dfebe9; }
+.map-figure [data-shade="1"] { --map-shade: #c1e1d9; }
+.map-figure [data-shade="2"] { --map-shade: #88c3b8; }
+.map-figure [data-shade="3"] { --map-shade: #489a8d; }
+.map-figure [data-shade="4"] { --map-shade: #087169; }
+.map-state path { fill: var(--map-shade); stroke: #718d93; stroke-width: 1; }
 .map-state.selected path { fill: #c9e3dd; stroke: var(--accent); stroke-width: 1.5; }
 .map-state:hover path, .map-state:focus-visible path { fill: #a9d1c9; stroke: var(--ink); stroke-width: 1.5; }
 .map-dot { fill: #0c756b; fill-opacity: .82; stroke: #fff; stroke-width: 1; }
@@ -217,8 +224,10 @@ tfoot td { font-weight: 750; }
 .map-metrics { display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; margin: .75rem 0 0; padding: .65rem .85rem; border-radius: .5rem; background: var(--accent-soft); }
 .map-metrics dd { color: var(--accent); font-size: 1.3rem; font-weight: 750; }
 
-.trends-summary { margin-block: 1rem; }
+.trends-summary { align-items: center; margin-block: 1rem; }
 .trends-summary dd { font-size: 1.3rem; font-weight: 750; font-variant-numeric: tabular-nums; }
+.trends-change-summary { padding: .4rem .75rem; border-radius: .5rem; background: var(--accent-soft); }
+.trends-partial { display: inline-block; padding: .05rem .35rem; border-radius: .3rem; background: var(--wash); font-weight: 650; }
 .trends-figure { margin: 1rem 0; }
 .trends-legend { display: flex; flex-wrap: wrap; gap: 1rem; margin-bottom: .75rem; font-weight: 650; }
 .trends-legend span::before { content: ""; display: inline-block; width: .85em; height: .85em; margin-right: .4em; border-radius: .15em; background: var(--series); }

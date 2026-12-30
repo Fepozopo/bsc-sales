@@ -51,6 +51,19 @@
       {{end}}
     </svg>
     <figcaption class="muted">
+      {{if not .State.Code}}
+      <div class="map-legend">
+        <span><span class="map-swatch" data-shade="0" aria-hidden="true"></span>No invoices</span>
+        <span>Fewer invoices
+          <span class="map-scale" aria-hidden="true">
+            <span class="map-swatch" data-shade="1"></span>
+            <span class="map-swatch" data-shade="2"></span>
+            <span class="map-swatch" data-shade="3"></span>
+            <span class="map-swatch" data-shade="4"></span>
+          </span>
+          More invoices</span>
+      </div>
+      {{end}}
       {{if .ZIP.ZIP}}The point shows the approximate ZIP area.
       {{else if .State.Code}}Select a ZIP to view its invoices. Larger circles represent more invoices. The map shows the ZIPs on the current page.
       {{else}}Darker states have more mapped invoices. Select a state to see its ZIPs.{{end}}

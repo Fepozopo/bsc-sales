@@ -7,11 +7,12 @@ import (
 )
 
 // TestSalesMap checks that map circles and report panels agree on invoice counts,
-// signed sales, filter-preserving links, and the national off-map count.
+// signed sales, filter-preserving links, and the national legend and off-map count.
 func TestSalesMap(t *testing.T) {
 	site := testSite(t)
 	body := getPage(t, site, "/sales-map", http.StatusOK)
 	requireText(t, body, `aria-label="View Oregon"`, `aria-label="View Alaska"`, `aria-label="View Hawaii"`,
+		"No invoices</span>", "Fewer invoices", "More invoices",
 		`<dt>Invoice count</dt><dd>8</dd>`, `<dt>Net sales</dt><dd>$335.00</dd>`,
 		`<strong>1</strong> filtered invoice is off the map`,
 		`href="/sales-map?state=OR">Oregon</a>`, `Oregon: 4 invoices, $218.00 net sales`,
@@ -22,7 +23,7 @@ func TestSalesMap(t *testing.T) {
 	requireText(t, body, `<dt>Invoice count</dt><dd>4</dd>`, `<dt>Net sales</dt><dd>$218.00</dd>`,
 		`aria-label="View ZIP 97201: 3 invoices"`, `aria-label="View ZIP 97401: 1 invoice"`,
 		`href="/sales-map?state=OR&amp;zip=97201">97201</a>`)
-	excludeText(t, body, `href="/invoices/`, "ID 83702")
+	excludeText(t, body, `href="/invoices/`, "ID 83702", "Fewer invoices")
 
 	body = getPage(t, site, "/sales-map?state=OR&zip=97201", http.StatusOK)
 	requireText(t, body, `<dt>Invoice count</dt><dd>3</dd>`, `<dt>Net sales</dt><dd>$193.00</dd>`,

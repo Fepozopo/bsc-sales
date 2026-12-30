@@ -115,7 +115,7 @@ func TestSalesTrends(t *testing.T) {
 	body := html.UnescapeString(getPage(t, handler, path+sources, http.StatusOK))
 	requireText(t, body, "Invoice data through: <strong>Feb 29, 2028</strong>",
 		"<h2>Year to date</h2>", `datetime="2028-02-29"`, `datetime="2026-02-28"`,
-		"<dd>$50.00</dd>", "<dd>$40.00</dd>", "<dd>$10.00 <small>(+25.0%)</small></dd>",
+		"<dd>$50.00</dd>", "<dd>$40.00</dd>", "<dd>+$10.00 <small>(+25.0%)</small></dd>",
 		`<option value="2028" selected>2028</option>`, `<option value="2026" selected>2026</option>`)
 	excludeText(t, body, "2027", "2029", "PRIVATE", "$777.00", "$888.00", "Partial")
 	for _, pair := range [][2]string{
@@ -129,7 +129,7 @@ func TestSalesTrends(t *testing.T) {
 		}
 	}
 	wantMonths := map[string][]string{
-		"January":  {"$0.00", "$60.00", "$60.00"},
+		"January":  {"$0.00", "$60.00", "+$60.00"},
 		"February": {"$40.00", "-$10.00", "-$50.00 <small>(-125.0%)</small>"},
 		"March":    {"", "", ""},
 	}
@@ -148,7 +148,7 @@ func TestSalesTrends(t *testing.T) {
 	requireText(t, strings.Join(strings.Fields(body), " "),
 		`class="number">2028</th> <th scope="col" class="number">2026</th>`,
 		`<th scope="row">January</th> <td class="number">$60.00</td> <td class="number">$0.00</td> <td class="number">-$60.00 <small>(-100.0%)</small></td>`,
-		`<th scope="row">February</th> <td class="number">-$10.00</td> <td class="number">$40.00</td> <td class="number">$50.00</td>`)
+		`<th scope="row">February</th> <td class="number">-$10.00</td> <td class="number">$40.00</td> <td class="number">+$50.00</td>`)
 
 	body = getPage(t, handler, path+"&source=PRIVATE", http.StatusOK)
 	requireText(t, body, "<dd>$0.00</dd>")
