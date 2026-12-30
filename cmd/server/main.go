@@ -49,7 +49,8 @@ func main() {
 	}
 }
 
-// run opens the reporting database and, outside preview mode, the access database.
+// run opens the reporting database and, outside preview mode, the access database
+// and configures a private Hot Sheet cache in the checkout.
 // When checkDatabases is true, it returns before configuring Access or listening.
 // Otherwise it serves on loopback until ctx is canceled and logs operational events.
 func run(ctx context.Context, database, accessDB string, checkDatabases bool, logger *slog.Logger) (err error) {
@@ -86,7 +87,19 @@ func run(ctx context.Context, database, accessDB string, checkDatabases bool, lo
 			}
 			return nil
 		}
-		handler, err = web.WithCloudflareAccess(ctx, web.NewHandler(db), store,
+		databasePath, err := filepath.Abs(database)
+		if err != nil {
+			return fmt.Errorf("resolve Hot Sheet cache database path: %w", err)
+		}
+		cacheDir := "hot-sheets"
+		databaseDir := filepath.Dir(databasePath)
+		if filepath.Base(databaseDir) == ".local" {
+			// Services using the checkout's standard data directory may start
+			// from a different working directory.
+			cacheDir = filepath.Join(filepath.Dir(databaseDir), cacheDir)
+		}
+		cache := web.HotSheetCache{Directory: cacheDir, DatabasePath: databasePath}
+		handler, err = web.WithCloudflareAccess(ctx, web.NewHandler(db, cache), store,
 			os.Getenv("CF_ACCESS_TEAM_DOMAIN"), os.Getenv("CF_ACCESS_AUD"))
 		if err != nil {
 			return fmt.Errorf("configure Cloudflare Access: %w", err)

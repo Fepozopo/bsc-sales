@@ -34,7 +34,7 @@ VALUES ('000101', 'CM', '2026-11-01', '00042', 'Review-only customer name',
 	})
 
 	const northEmail = "north@example.com"
-	handler, signer := testAccess(t, NewHandler(db), store)
+	handler, signer := testAccess(t, NewHandler(db, HotSheetCache{}), store)
 	tokens := make(map[string]string)
 	for _, email := range []string{northEmail, "direct@example.com"} {
 		if err := store.SetApproval(ctx, email, email, true); err != nil {

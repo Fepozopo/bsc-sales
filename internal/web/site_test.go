@@ -21,7 +21,7 @@ var seedSQL string
 
 // TestHome checks the search form, report destinations, and old filtered bookmarks.
 func TestHome(t *testing.T) {
-	site := NewHandler(nil)
+	site := NewHandler(nil, HotSheetCache{})
 	body := getPage(t, site, "/", http.StatusOK)
 	requireText(t, body, `method="get" action="/invoices"`, `name="q"`,
 		`href="/invoices"`, `href="/inactive-customers"`, `href="/sales-map"`, `href="/sales-trends"`)
@@ -561,7 +561,7 @@ func TestItemSearch(t *testing.T) {
 	`); err != nil {
 		t.Fatalf("seed item search: %v", err)
 	}
-	reports := NewHandler(db)
+	reports := NewHandler(db, HotSheetCache{})
 	account := access.Account{Scope: access.SalesScope{Sources: []string{"BSC"}}}
 	scoped := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		serveAccountReports(w, r, reports, account)
@@ -615,7 +615,7 @@ func TestItemDetails(t *testing.T) {
 	`); err != nil {
 		t.Fatalf("seed item inventory: %v", err)
 	}
-	reports := NewHandler(db)
+	reports := NewHandler(db, HotSheetCache{})
 	account := access.Account{Scope: access.SalesScope{Sources: []string{"NORTH"}}}
 	scoped := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		serveAccountReports(w, r, reports, account)

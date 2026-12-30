@@ -161,6 +161,10 @@ The preview shows the Sage I/M date, SKU counts by product line, and additions/r
 
 Open **Hot Sheet** to download one assigned product line. Grants are `21 → 2021`, `ASC → ASC`, `BJP → BJP`, `BSC → BAS`, `GTG → GTG`, `OAT → OAT`, and `SM → SMD`. An all-sources grant includes all seven lines.
 
+The signed-in server saves generated workbooks in `hot-sheets/` at the repository root. The folder is gitignored and private to the server account, and each filename starts with its product line. Another authorized user requesting the same line can reuse the saved workbook. The cache filename includes a fingerprint of the latest committed invoice batch and current inventory snapshot. After a successful import, the next download generates and saves the new workbook before removing that line's older copy, even if the date in the download filename stayed the same. Local preview does not save workbooks.
+
+You can delete the cached `.xlsx` files at any time to reclaim space. The server rebuilds missing files on demand. Clear the cache when manually replacing or editing the reporting database outside the import commands.
+
 The Hot Sheet shows one shared date when the inventory snapshot and confirmed invoice coverage agree, and both dates when they differ. MTO uses complete months from January 2021 through the earlier date. Before an invoice import confirms coverage, the Hot Sheet labels its assumption that invoices are current through the inventory snapshot date. MTO uses shipped units from `IN` invoices across the warehouse, including kit components; credit memos, debit memos, and adjustments do not supply shipment demand. **Proposed PO Units** is an Excel what-if input.
 
 ### Import salesperson names

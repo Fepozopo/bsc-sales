@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strconv"
 	"testing"
@@ -16,8 +17,8 @@ import (
 	"github.com/xuri/excelize/v2"
 )
 
-// TestHotSheetAccess verifies the picker, download feedback wiring, and attachment
-// scope through Cloudflare Access, including revocation and cross-source
+// TestHotSheetAccess verifies the picker, attachment scope and cache through
+// Cloudflare Access, including cross-account reuse, revocation and cross-source
 // demand. A successful download also produces a safe operational log.
 func TestHotSheetAccess(t *testing.T) {
 	ctx := t.Context()
@@ -50,7 +51,8 @@ func TestHotSheetAccess(t *testing.T) {
 	if err := store.SetApproval(ctx, email, email, true); err != nil {
 		t.Fatal(err)
 	}
-	reports, signer := testAccess(t, NewHandler(db), store)
+	cacheDir := filepath.Join(t.TempDir(), "hot-sheets")
+	reports, signer := testAccess(t, NewHandler(db, HotSheetCache{Directory: cacheDir}), store)
 	token := testAccessToken(t, signer, email, email, nil)
 	grant := func(scope access.SalesScope) {
 		t.Helper()
@@ -97,6 +99,50 @@ func TestHotSheetAccess(t *testing.T) {
 	if res.Header().Get("Cache-Control") != "no-store" {
 		t.Fatal("download is cacheable")
 	}
+	// A different account with the same grant receives the existing disk copy.
+	cachedFile := func() string {
+		t.Helper()
+		entries, err := os.ReadDir(cacheDir)
+		if err != nil || len(entries) != 1 {
+			t.Fatalf("Hot Sheet cache contains %d entries, error %v; want one workbook", len(entries), err)
+		}
+		info, err := entries[0].Info()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != 0o600 {
+			t.Fatalf("cached workbook mode = %v; want owner-only read/write", info.Mode())
+		}
+		return filepath.Join(cacheDir, entries[0].Name())
+	}
+	cached := cachedFile()
+	before, err := os.Stat(cached)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const otherEmail = "teammate@example.com"
+	if err := store.SetApproval(ctx, otherEmail, otherEmail, true); err != nil {
+		t.Fatal(err)
+	}
+	operatorToken := token
+	token = testAccessToken(t, signer, otherEmail, otherEmail, nil)
+	get(download+"BAS", true, http.StatusNotFound)
+	if err := store.SetSalesScope(ctx, otherEmail, access.SalesScope{Sources: []string{"BSC"}}); err != nil {
+		t.Fatal(err)
+	}
+	reused := get(download+"BAS", true, http.StatusOK)
+	after, err := os.Stat(cached)
+	if err != nil || !os.SameFile(before, after) || !bytes.Equal(res.Body.Bytes(), reused.Body.Bytes()) {
+		t.Fatalf("second account did not reuse the cached workbook (stat error %v)", err)
+	}
+	token = operatorToken
+	if err := os.Remove(cached); err != nil {
+		t.Fatal(err)
+	}
+	get(download+"BAS", true, http.StatusOK)
+	if got := cachedFile(); got != cached {
+		t.Fatalf("regenerated workbook = %q; want %q", got, cached)
+	}
 	book, err := excelize.OpenReader(res.Body, excelize.Options{RawCellValue: true})
 	if err != nil {
 		t.Fatal(err)
@@ -126,18 +172,24 @@ func TestHotSheetAccess(t *testing.T) {
 	recordFixtureCoverage(t, db, "2026-01-31")
 	body = get("/hot-sheet", true, http.StatusOK).Body.String()
 	requireText(t, body, "Inventory snapshot: <strong>2026-04-15</strong>", "Invoice history through: <strong>2026-01-31</strong>")
-	checkHistoryMonths := func(want string) {
+	checkWorkbook := func(months, onHand string) {
 		t.Helper()
 		book, err := excelize.OpenReader(get(download+"BAS", true, http.StatusOK).Body, excelize.Options{RawCellValue: true})
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer func() { _ = book.Close() }()
-		if got, err := book.GetCellValue("MTO", "L2"); err != nil || got != want {
-			t.Fatalf("forecast history months = %q, %v; want %s", got, err, want)
+		if got, err := book.GetCellValue("MTO", "L2"); err != nil || got != months {
+			t.Fatalf("forecast history months = %q, %v; want %s", got, err, months)
+		}
+		if got, err := book.GetCellValue("MTO", "B2"); err != nil || got != onHand {
+			t.Fatalf("on-hand units = %q, %v; want %s", got, err, onHand)
 		}
 	}
-	checkHistoryMonths("1")
+	checkWorkbook("1", "40")
+	if got := cachedFile(); got == cached {
+		t.Fatal("invoice coverage update reused the previous workbook")
+	}
 	recordFixtureCoverage(t, db, "2026-04-15")
 	body = get("/hot-sheet", true, http.StatusOK).Body.String()
 	requireText(t, body, "Inventory and invoice history through: <strong>2026-04-15</strong>")
@@ -145,7 +197,28 @@ func TestHotSheetAccess(t *testing.T) {
 	recordFixtureCoverage(t, db, "2026-04-30")
 	body = get("/hot-sheet", true, http.StatusOK).Body.String()
 	requireText(t, body, "Inventory snapshot: <strong>2026-04-15</strong>", "Invoice history through: <strong>2026-04-30</strong>")
-	checkHistoryMonths("3")
+	checkWorkbook("3", "40")
+
+	// A successful backfill can invalidate the cache without extending coverage.
+	cached = cachedFile()
+	recordFixtureCoverage(t, db, "2026-04-30")
+	checkWorkbook("3", "40")
+	if got := cachedFile(); got == cached {
+		t.Fatal("same-coverage invoice import reused the previous workbook")
+	}
+
+	// Replacing inventory for the same report date must still refresh the file.
+	cached = cachedFile()
+	if _, err := db.ExecContext(ctx, `
+		UPDATE sku_inventory SET on_hand = 71000 WHERE sku = 'BAS-01';
+		UPDATE inventory_snapshot SET imported_at = '2026-04-17T00:00:00Z';
+	`); err != nil {
+		t.Fatal(err)
+	}
+	checkWorkbook("3", "71")
+	if got := cachedFile(); got == cached {
+		t.Fatal("same-date inventory update reused the previous workbook")
+	}
 
 	grant(access.SalesScope{All: true})
 	get(download+"NON", true, http.StatusNotFound)

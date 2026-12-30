@@ -81,7 +81,7 @@ func TestCloudflareAccess(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	const email, subject = "pilot@example.com", "pilot-subject"
-	handler, signer := testAccess(t, NewHandler(testDB(t)), store)
+	handler, signer := testAccess(t, NewHandler(testDB(t), HotSheetCache{}), store)
 	unknownSigner, _ := testAccessKey(t)
 	valid := testAccessToken(t, signer, email, subject, nil)
 	request := func(path string, assertions []string, want int) string {

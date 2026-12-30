@@ -9,6 +9,22 @@ import (
 	"context"
 )
 
+const getHotSheetInvoiceRevision = `-- name: GetHotSheetInvoiceRevision :one
+SELECT CAST(COALESCE((
+    SELECT CAST(batch_id AS TEXT) || ':' || completed_at
+    FROM import_batches WHERE status = 'committed'
+    ORDER BY batch_id DESC LIMIT 1
+), '') AS TEXT) AS invoice_revision
+`
+
+// Backfills can change Hot Sheets without advancing the confirmed coverage date.
+func (q *Queries) GetHotSheetInvoiceRevision(ctx context.Context) (string, error) {
+	row := q.db.QueryRowContext(ctx, getHotSheetInvoiceRevision)
+	var invoice_revision string
+	err := row.Scan(&invoice_revision)
+	return invoice_revision, err
+}
+
 const getInventorySnapshot = `-- name: GetInventorySnapshot :one
 SELECT id, report_date, imported_at, filename, item_count, product_line_count FROM inventory_snapshot WHERE id = 1
 `

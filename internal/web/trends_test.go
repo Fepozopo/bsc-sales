@@ -82,7 +82,7 @@ func TestSalesTrends(t *testing.T) {
 	`); err != nil {
 		t.Fatal(err)
 	}
-	reports := NewHandler(db)
+	reports := NewHandler(db, HotSheetCache{})
 	account := access.Account{Scope: access.SalesScope{Sources: []string{"NORTH", "DIRECT", ""}}}
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		reports.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), reportAccountKey{}, account)))

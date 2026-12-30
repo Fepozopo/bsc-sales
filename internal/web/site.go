@@ -31,10 +31,11 @@ var templates = template.Must(template.New("").Funcs(template.FuncMap{
 	"quantity":   quantity,
 }).ParseFS(assets, "templates/*.html"))
 
-// site serves reports from SQLite and shares the Hot Sheet download limits across requests.
+// site serves reports from SQLite and shares the Hot Sheet cache and download limits across requests.
 type site struct {
 	db                   *sql.DB
 	queries              *salesdb.Queries
+	hotSheetCache        HotSheetCache
 	hotSheetRequests     chan struct{}
 	hotSheetDownloadSlot chan struct{}
 }
@@ -115,11 +116,12 @@ type inactiveCustomersPage struct {
 }
 
 // NewHandler serves assets and reports from db using the grant attached by sign-in
-// middleware. Hot Sheet downloads through this handler share one download slot.
-func NewHandler(db *sql.DB) http.Handler {
+// middleware. Hot Sheet downloads share one slot and use cache if its directory is set.
+func NewHandler(db *sql.DB, cache HotSheetCache) http.Handler {
 	s := site{
 		db:                   db,
 		queries:              salesdb.New(db),
+		hotSheetCache:        cache,
 		hotSheetRequests:     make(chan struct{}, hotSheetRequestLimit),
 		hotSheetDownloadSlot: make(chan struct{}, 1),
 	}
@@ -151,7 +153,7 @@ func NewHandler(db *sql.DB) http.Handler {
 // NewPreviewHandler serves all reportable sources from db without sign-in.
 // Use it only for the server's explicit loopback preview.
 func NewPreviewHandler(db *sql.DB) http.Handler {
-	reports := NewHandler(db)
+	reports := NewHandler(db, HotSheetCache{})
 	preview := access.Account{Scope: access.SalesScope{All: true}}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		serveAccountReports(w, r, reports, preview)

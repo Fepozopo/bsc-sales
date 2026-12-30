@@ -1,6 +1,14 @@
 -- name: GetInventorySnapshot :one
 SELECT * FROM inventory_snapshot WHERE id = 1;
 
+-- name: GetHotSheetInvoiceRevision :one
+-- Backfills can change Hot Sheets without advancing the confirmed coverage date.
+SELECT CAST(COALESCE((
+    SELECT CAST(batch_id AS TEXT) || ':' || completed_at
+    FROM import_batches WHERE status = 'committed'
+    ORDER BY batch_id DESC LIMIT 1
+), '') AS TEXT) AS invoice_revision;
+
 -- name: ListInventoryProductLines :many
 SELECT DISTINCT product_line FROM sku_inventory ORDER BY product_line;
 
